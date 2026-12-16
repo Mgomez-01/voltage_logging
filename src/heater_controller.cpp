@@ -125,6 +125,53 @@ void setHeaterPower(float dutyCyclePercent) {
   #endif
 }
 
+// 12 V supply warning (see heater_controller.h). Uses the smoothed supply
+// reading, with 0.5 V of hysteresis so it doesn't flicker at the threshold.
+bool supplyLow = false;
+static const unsigned long SUPPLY_LOW_DELAY_MS = 2000;
+static const unsigned long SUPPLY_LOW_REPEAT_MS = 30000;
+
+void checkSupplyVoltage() {
+  static unsigned long lowSince = 0;
+  static unsigned long lastWarning = 0;
+  unsigned long now = millis();
+  float v = averageSupplyVoltage;
+  bool heating = heaterDutyCycle > 0;
+
+  if (!heating || isnan(v)) {
+    if (supplyLow) Serial.println(F("SUPPLY: heater off, low-supply warning cleared"));
+    supplyLow = false;
+    lowSince = 0;
+    return;
+  }
+  if (supplyLow) {
+    if (v >= SUPPLY_LOW_VOLTAGE + 0.5f) {
+      supplyLow = false;
+      lowSince = 0;
+      Serial.print(F("SUPPLY: 12 V supply back to "));
+      Serial.print(v, 2);
+      Serial.println(F(" V"));
+    } else if (now - lastWarning >= SUPPLY_LOW_REPEAT_MS) {
+      lastWarning = now;
+      Serial.print(F("SUPPLY WARNING: still low while heating: "));
+      Serial.print(v, 2);
+      Serial.println(F(" V"));
+    }
+    return;
+  }
+  if (v >= SUPPLY_LOW_VOLTAGE) { lowSince = 0; return; }
+  if (lowSince == 0) lowSince = now ? now : 1;
+  if (now - lowSince >= SUPPLY_LOW_DELAY_MS) {
+    supplyLow = true;
+    lastWarning = now;
+    Serial.print(F("SUPPLY WARNING: heater on but the 12 V supply is "));
+    Serial.print(v, 2);
+    Serial.print(F(" V (below "));
+    Serial.print(SUPPLY_LOW_VOLTAGE, 1);
+    Serial.println(F(" V): check the 12 V supply, J1 and fuse F1"));
+  }
+}
+
 void checkHeaterSafety() {
   // Uses the live PID Temp Sensor sample from readSensors(), which runs whether
   // or not logging is on (on the old board these checks only ran while logging,

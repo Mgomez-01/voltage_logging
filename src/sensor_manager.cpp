@@ -8,9 +8,9 @@
 
 const int ADC_CS_PIN = 5;                    // D1 / GPIO5 -> MCP3208 /CS (pin 10), 10k pull-up R12
 
-// MCP3208 channels. CH0 is not connected (floating: never log it as data).
-// CH3-CH7 go to the J7 spare header, wired in reverse (J7 pin 1 = CH7 ...
-// pin 5 = CH3); not used yet.
+// MCP3208 channels. CH3-CH7 go to the J7 spare header (nets ADC_CH3-7),
+// wired in reverse (J7 pin 1 = CH7 ... pin 5 = CH3); not used yet.
+const int SUPPLY_CHANNEL = 0;                // CH0: 12 V supply sense (V12_SENSE)
 const int THERMISTOR_CHANNEL = 1;            // CH1: PID Temp Sensor (sheet; default control sensor, safety checks)
 const int AUX_THERMISTOR_CHANNEL = 2;        // CH2: AUX Temp Sensor (sample; PID can control on it if selected)
 
@@ -24,20 +24,45 @@ static const SPISettings MCP3208_SPI(1000000, MSBFIRST, SPI_MODE0);
 // ---------------------------------------------------------------------------
 // Measurement circuit (same for both thermistor channels)
 //
-//   +3V3 ---[Rs]---+--- MCP3208 CHn          MCP3208 VREF = VDD = +3V3
-//                  |
-//            [NTC] + [100 nF] (C8 / C9)
-//                  |
-//                 GND
+//   +3V3A ---[Rs]---+--- MCP3208 CHn         MCP3208 VREF = +3V3A, VDD = +3V3
+//                   |
+//             [NTC] + [100 nF] (C8 / C9)
+//                   |
+//                  GND
 //
-// Ratiometric: the divider and the ADC reference are the same +3V3, so
+// +3V3A is the NodeMCU's +3V3 through R16 (47 ohm) with C15 22 uF + C7 1 uF,
+// which keeps WiFi/SD noise off the reference.
+// Ratiometric: the divider and the ADC reference are the same +3V3A, so
 //   code / 4096 = R_ntc / (Rs + R_ntc)
 // and the rail voltage cancels out. The MCP3208 input draws only nA (no
 // loading correction, unlike the old A0 input's 320k). The 100 nF caps hold
 // the node steady while the ADC samples (time constant ~5 ms for the PID
 // sensor at 25 °C, ~0.2 ms for AUX), so no settling delay is needed.
 // ---------------------------------------------------------------------------
-const float THERMISTOR_SUPPLY_VOLTAGE = 3.32;  // +3V3 rail, only used for the logged thermistor_v / aux_v
+// +3V3A: the NodeMCU's 3.3 V minus R16's drop (47 ohm x ~0.3-1 mA, 15-50 mV).
+// Only used to turn codes into volts (thermistor_v / aux_v and the 12 V
+// supply); the temperatures don't depend on it.
+const float ADC_REFERENCE_VOLTAGE = 3.30;
+const float THERMISTOR_SUPPLY_VOLTAGE = ADC_REFERENCE_VOLTAGE;
+
+// ---------------------------------------------------------------------------
+// 12 V supply monitor (CH0)
+//
+//   +12V (after F1) ---[R14 100k 1%]---+--- MCP3208 CH0 (V12_SENSE)
+//                                      |
+//                          [R15 22k 1%] + [C14 100 nF]
+//                                      |
+//                                     GND
+//
+// V12 = code / 4096 x VREF x (100k + 22k) / 22k. 12 V -> 2.16 V (code ~2680);
+// full scale ~18.3 V. Not ratiometric: it depends on +3V3A (~1-2 %) and the
+// resistors (1 %), so expect about +/-3 %. Compare with a multimeter at the
+// 12 V terminal and set SUPPLY_CALIBRATION_GAIN = meter / logged to correct it.
+// With only USB connected (no 12 V) it reads ~0 V.
+// ---------------------------------------------------------------------------
+const float SUPPLY_DIVIDER_RATIO = (100000.0 + 22000.0) / 22000.0;
+const float SUPPLY_CALIBRATION_GAIN = 1.0;
+const float SUPPLY_LOW_VOLTAGE = 10.0;
 
 // Readings at these limits mean an open or shorted sensor, and return -999 so
 // the safety system's sensor-fault check sees them. An open sensor is pulled
@@ -138,6 +163,8 @@ static float applyCorrection(float reading, const CorrectionPoint* table, int co
 float livePidTemperature = NAN;
 float liveAuxTemperature = NAN;
 unsigned long liveSampleTime = 0;
+float liveSupplyVoltage = NAN;
+float averageSupplyVoltage = NAN;
 
 void setupAdc() {
   Serial.print(F("Setting up MCP3208 ADC... "));
@@ -146,6 +173,7 @@ void setupAdc() {
   SPI.begin();                      // SD.begin() calls this again later; that is fine
   Serial.println(F("OK"));
   Serial.println(F("MCP3208 on SPI (D5 SCK, D6 MISO, D7 MOSI), CS = D1/GPIO5, 1 MHz"));
+  Serial.println(F("CH0: 12 V supply sense (R14 100k / R15 22k)"));
   Serial.println(F("CH1: PID Temp Sensor (100k NTC, J4)"));
   Serial.println(F("CH2: AUX Temp Sensor (MF55 10k NTC, J5, selectable as the PID sensor)"));
 }
@@ -180,6 +208,10 @@ void readTemperaturesNow(float& pidTemp, float& auxTemp, int count) {
 // with the old logs. Not used by the temperature conversion (that is ratiometric).
 float thermistorAdcToVoltage(float adcValue) {
   return adcValue / ADC_COUNTS * THERMISTOR_SUPPLY_VOLTAGE;
+}
+
+float adcToSupplyVoltage(float adcValue) {
+  return adcValue / ADC_COUNTS * ADC_REFERENCE_VOLTAGE * SUPPLY_DIVIDER_RATIO * SUPPLY_CALIBRATION_GAIN;
 }
 
 // Beta-equation conversion for a divider +3V3 -- seriesResistor -- node -- NTC -- GND
@@ -240,6 +272,12 @@ static void printTestTemperature(const char* label, int channel, float (*convert
 
 void testSensorChannels() {
   Serial.println(F("Testing sensor channels (MCP3208, 0-4095):"));
+  float supplyAdc = readAdcChannelAveraged(SUPPLY_CHANNEL, 16);
+  Serial.print(F("CH0 (12 V supply): "));
+  Serial.print(supplyAdc, 0);
+  Serial.print(" -> ");
+  Serial.print(adcToSupplyVoltage(supplyAdc), 2);
+  Serial.println(supplyAdc < 100 ? F(" V (no 12 V supply connected?)") : F(" V"));
   printTestTemperature("PID Temp Sensor", THERMISTOR_CHANNEL, convertThermistorToTemperature);
   printTestTemperature("AUX Temp Sensor", AUX_THERMISTOR_CHANNEL, convertAuxThermistorToTemperature);
 }

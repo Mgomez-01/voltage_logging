@@ -11,6 +11,11 @@ extern float heaterDutyCycle; // Current PWM duty cycle (0-100%)
 extern unsigned long heaterStartTime; // Time when heater was enabled
 extern const unsigned long MAX_HEATER_TIME; // 6 h continuous-heating limit
 extern const float MAX_SAFE_TEMPERATURE; // Maximum safe temperature in °C
+// True while the heater is on and the 12 V supply has been below
+// SUPPLY_LOW_VOLTAGE for 2 s (missing, unplugged, tripped fuse, sagging).
+// A warning only: the heater is not turned off for it.
+extern bool supplyLow;
+void checkSupplyVoltage();   // Call from loop()
 
 // PWM configuration
 extern const int PWM_FREQUENCY; // PWM frequency in Hz

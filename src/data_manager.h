@@ -18,11 +18,11 @@
 //    flushed before the gains change, see handlePIDParams())
 struct SensorReading {
   unsigned long timestamp;   // millis() at the PID Temp Sensor sample
-  float voltage;             // Always 0 on the PCB (no voltage input); kept for the CSV format
+  float voltage;             // 12 V supply (V), MCP3208 CH0; mean when averaged
   float temperature;         // Channel 1, PID Temp Sensor, deg C (-999 = open/short sensor)
   float pidValue;            // Heater PWM duty cycle (0-100%), logged as pid_output
   float targetTemp;          // Target temperature at time of reading
-  float voltageAdc;          // Always 0 on the PCB
+  float voltageAdc;          // MCP3208 code (0-4095), CH0 (12 V supply); mean when averaged
   float thermistorAdc;       // MCP3208 code (0-4095), CH1 (PID Temp Sensor); mean when averaged
   float auxThermistorAdc;    // MCP3208 code (0-4095), CH2 (AUX Temp Sensor); mean when averaged
   bool heaterState;          // True if heater PWM duty > 0

@@ -14,8 +14,9 @@
 // adc_fs  = ADC full scale for the *_adc columns: 4096 on the PCB (MCP3208,
 //           12-bit). Logs from the old board have no adc_fs column and are
 //           0-1023 (ESP8266 A0).
-// voltage / voltage_adc are always 0 on the PCB (it has no voltage input);
-// they are kept so scripts written for the old logs still parse.
+// voltage  = 12 V supply voltage (V) from MCP3208 CH0 (R14/R15 divider);
+//            on the old board this column was the A0 voltage channel
+// voltage_adc = its CH0 code (0-4095)
 // Stored in flash (PROGMEM) to save RAM; print it with printCsvHeader().
 const char CSV_HEADER[] PROGMEM =
     "timestamp,voltage,temperature,heater_state,target_temp,pid_output,"
@@ -52,12 +53,14 @@ uint8_t averageSamples = DEFAULT_AVERAGE_SAMPLES;
 // Running sums of the raw counts for the row being averaged
 static uint32_t avgThermistorSum = 0;
 static uint32_t avgAuxSum = 0;
+static uint32_t avgSupplySum = 0;
 static uint8_t avgCount = 0;
 static unsigned long avgFirstTime = 0;
 
 void resetRowAverage() {
   avgThermistorSum = 0;
   avgAuxSum = 0;
+  avgSupplySum = 0;
   avgCount = 0;
 }
 
@@ -88,6 +91,7 @@ void addSampleCycle(const SensorReading& cycle) {
   if (avgCount == 0) avgFirstTime = cycle.timestamp;
   avgThermistorSum += (uint32_t)cycle.thermistorAdc;
   avgAuxSum += (uint32_t)cycle.auxThermistorAdc;
+  avgSupplySum += (uint32_t)cycle.voltageAdc;
   avgCount++;
   if (avgCount < averageSamples) return;
 
@@ -96,10 +100,10 @@ void addSampleCycle(const SensorReading& cycle) {
   SensorReading row = cycle;
   float n = avgCount;
   row.timestamp = avgFirstTime + (cycle.timestamp - avgFirstTime) / 2;
-  row.voltageAdc = 0;          // No voltage input on the PCB
+  row.voltageAdc = avgSupplySum / n;   // 12 V supply, CH0
   row.thermistorAdc = avgThermistorSum / n;
   row.auxThermistorAdc = avgAuxSum / n;
-  row.voltage = 0;
+  row.voltage = adcToSupplyVoltage(row.voltageAdc);
   row.temperature = convertThermistorToTemperature(row.thermistorAdc);
   row.samples = avgCount;
   resetRowAverage();

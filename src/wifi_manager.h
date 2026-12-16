@@ -14,7 +14,7 @@ extern const char* ssid;
 extern const char* password;
 
 // Function declarations
-void initializeWiFi();
+bool initializeWiFi();   // false if the access point could not be started
 void printWiFiStatus();
 
 #endif // WIFI_MANAGER_H

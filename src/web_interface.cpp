@@ -77,6 +77,7 @@ void sendWebUpdate() {
       static float lastSentTarget = -999;
       static bool lastSentPidEnabled = false;
       static uint8_t lastSentControl = 255;
+      static float lastSentSupply = -999;
       static unsigned long lastSentMs = 0;
       float currentTemp = readings[idx].temperature;
       float currentAuxTemp = convertAuxThermistorToTemperature(readings[idx].auxThermistorAdc);
@@ -91,6 +92,7 @@ void sendWebUpdate() {
           readings[idx].targetTemp == lastSentTarget &&
           readings[idx].pidEnabled == lastSentPidEnabled &&
           readings[idx].control == lastSentControl &&
+          abs(averageSupplyVoltage - lastSentSupply) < 0.2 &&
           millis() - lastSentMs < 5000) {
         return;  // Skip this update - no significant change
       }
@@ -102,6 +104,7 @@ void sendWebUpdate() {
       lastSentTarget = readings[idx].targetTemp;
       lastSentPidEnabled = readings[idx].pidEnabled;
       lastSentControl = readings[idx].control;
+      lastSentSupply = averageSupplyVoltage;
       lastSentMs = millis();
       
       // Use static document to avoid heap fragmentation
@@ -118,6 +121,8 @@ void sendWebUpdate() {
       doc["pidEnabled"] = readings[idx].pidEnabled;
       doc["ctl"] = readings[idx].control;                   // 0 = PID sensor controls, 1 = AUX
       if (sheetLimited) doc["sheetLimited"] = true;
+      doc["supply"] = roundf(averageSupplyVoltage * 100) / 100;  // 12 V supply (V)
+      if (supplyLow) doc["supplyLow"] = true;
       doc["loggingEnabled"] = dataLoggingEnabled;
       
       char jsonBuffer[320];
@@ -307,6 +312,10 @@ void handleStatus() {
   doc["thermistorVoltage"] = thermistorAdcToVoltage(tempADC);
   doc["auxTemperatureADC"] = auxADC;
   doc["auxThermistorVoltage"] = thermistorAdcToVoltage(auxADC);
+  float supplyADC = readAdcChannelAveraged(SUPPLY_CHANNEL, 16);
+  doc["supplyVoltage"] = adcToSupplyVoltage(supplyADC);   // 12 V supply (V)
+  doc["supplyADC"] = supplyADC;
+  doc["supplyLow"] = supplyLow;
   doc["type"] = "reading";
   doc["totalReadings"] = totalReadings;
   doc["connectedClients"] = webSocket.connectedClients();

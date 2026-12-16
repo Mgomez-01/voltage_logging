@@ -10,7 +10,7 @@ The ESP8266 platform and the ArduinoJson / WebSockets / NeoPixelBus libraries do
 - Fit the NodeMCU v2 in its socket (check the orientation against the silkscreen)
 - PID Temp Sensor (100k NTC) → J4, AUX Temp Sensor (MF55 10k NTC) → J5 (selectable as the PID control sensor)
 - microSD card in J6 (bottom side, push until it clicks)
-- Heater (optional): 12 V supply → J1, heater → J2. The logic still runs from the NodeMCU's USB
+- 12 V supply → J1 (powers the whole board; reverse-polarity protected), heater → J2. USB is only needed for flashing and the serial monitor
 
 Full details and bring-up checks: [WIRING_GUIDE.md](../WIRING_GUIDE.md)
 
@@ -35,7 +35,7 @@ Created new data file: data_N.log
 
 ## 6. Heater (optional)
 - Set a target (default 45 °C, max 130 °C) and press **Enable PID**, or use manual ON/OFF
-- The status LED shows the heater power (blue = 0 % → red = 100 %); it flashes orange after a heater timeout and yellow after any other emergency shutdown
+- The status LED goes red → cyan → green at start-up (green = ready to connect), shows the heater power while heating (blue = 0 % → red = 100 %), flashes orange after a heater timeout and yellow after any other emergency shutdown
 - After an emergency shutdown, press **System Reset**
 
 ## Where to change settings

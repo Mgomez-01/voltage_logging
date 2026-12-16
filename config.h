@@ -42,7 +42,15 @@
 //   D2, D3, D4 and A0 are not connected on the PCB
 //
 // Channels
-//   CH0                    = not connected (floating, never logged)
+//   SUPPLY_CHANNEL         = 0   12 V supply sense: +12V (after F1) -- R14
+//                                100k -- CH0 -- R15 22k -- GND, C14 100 nF.
+//                                V = code/4096 * ADC_REFERENCE_VOLTAGE (3.30)
+//                                * 122/22 * SUPPLY_CALIBRATION_GAIN (1.0);
+//                                12 V -> code ~2686. Logged as voltage.
+//                                SUPPLY_LOW_VOLTAGE = 10.0: warning when the
+//                                heater is on and the smoothed supply stays
+//                                below it for 2 s (heater_controller.cpp,
+//                                checkSupplyVoltage(); not a shutdown)
 //   THERMISTOR_CHANNEL     = 1   PID Temp Sensor, J4 (sheet: default control
 //                                sensor, safety checks, sheet limit)
 //   AUX_THERMISTOR_CHANNEL = 2   AUX Temp Sensor, J5 (sample: selectable as
@@ -50,13 +58,15 @@
 //   CH3-CH7                = J7 pins 5..1 (reversed), spare, not read
 //
 // Measurement circuit (both thermistor channels), ratiometric
-//   +3V3 -- Rs -- CHn -- NTC -- GND, 100 nF (C8/C9) on each node,
-//   MCP3208 VREF = VDD = +3V3, so the rail voltage cancels out
+//   +3V3A -- Rs -- CHn -- NTC -- GND, 100 nF (C8/C9) on each node,
+//   MCP3208 VREF = +3V3A (= +3V3 via R16 47 ohm, C15 22 uF), VDD = +3V3,
+//   so the rail voltage cancels out
 //   ADC_COUNTS                = 4096
-//   THERMISTOR_SUPPLY_VOLTAGE = 3.32   V, only for the logged *_v columns
+//   ADC_REFERENCE_VOLTAGE     = 3.30   V (+3V3A), for the logged *_v columns
+//                                      and the 12 V supply reading
 //   Conversion: R = Rs * code / (4096 - code)
 //               1/T = 1/(T25 + 273.15) + ln(R/R25)/B
-//   -999 when code <= 1 (short), code >= 4094 (open: pulled to +3V3),
+//   -999 when code <= 1 (short), code >= 4094 (open: pulled to +3V3A),
 //   or R > 20 x R25
 //
 // PID Temp Sensor (100k NTC, Beta equation)
@@ -101,7 +111,8 @@
 //                   voltage_adc,thermistor_adc,thermistor_v,pid_enabled,kp,ki,kd,
 //                   aux_temp,aux_adc,aux_v,samples,control,step,adc_fs
 //                   (CSV_HEADER in data_manager.cpp; ~110 bytes per raw row)
-//     voltage / voltage_adc = always 0 on the PCB (kept for old scripts)
+//     voltage / voltage_adc = 12 V supply (V) / its CH0 code (A0 voltage
+//                             channel on the old board)
 //     temperature / thermistor_adc / thermistor_v = PID Temp Sensor (CH1)
 //     aux_temp / aux_adc / aux_v                  = AUX Temp Sensor (CH2)
 //     *_adc        = raw MCP3208 codes (0-4095), or mean codes (2 decimals)
@@ -110,7 +121,7 @@
 //     samples      = sample cycles in the row: 1 = raw, N = averaged
 //     control      = sensor the PID controls: 0 = PID Temp Sensor, 1 = AUX
 //     step         = setpoint program step (1-100), 0 = no program
-//     *_v          = code / 4096 * 3.32, the node voltage (reference only;
+//     *_v          = code / 4096 * 3.30, the node voltage (reference only;
 //                    the temperature is calculated ratiometrically from the code)
 //     pid_enabled  = 1 if the PID was controlling the heater
 //     kp, ki, kd   = gains in effect; /pid/params flushes the buffer before
@@ -196,7 +207,9 @@
 // =============================================================================
 //   WS2812B (D2) on RX/GPIO3 via 74AHCT1G125 (U3); NeoPixelBus DMA method
 //   LED_BRIGHTNESS = 64 (of 255)
-//   Off = heater off; blue -> red = heater on, 0 -> 100 % PWM;
+//   Start-up: red = booting; cyan = preparing the web server; green = ready;
+//   flashing red = start-up failed (LittleFS or WiFi AP); setStatusLedStage()
+//   Then: green = idle (heater off); blue -> red = heater on, 0 -> 100 % PWM;
 //   flashing orange = heater timeout shutdown; flashing yellow = other shutdown
 
 // =============================================================================

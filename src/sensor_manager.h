@@ -12,12 +12,19 @@ extern const int ADC_CS_PIN;
 // MCP3208 channels (single-ended)
 extern const int THERMISTOR_CHANNEL;     // CH1: PID Temp Sensor (J4)
 extern const int AUX_THERMISTOR_CHANNEL; // CH2: AUX Temp Sensor (J5, selectable as the PID sensor)
-// CH0 is not connected. CH3-CH7 go to the J7 spare header (not used yet).
+extern const int SUPPLY_CHANNEL;         // CH0: 12 V supply sense (V12_SENSE, R14 100k / R15 22k)
+// CH3-CH7 go to the J7 spare header (not used yet).
 
 extern const float ADC_COUNTS;           // 4096: code = 4096 * Vin / Vref
 
 // Measurement circuit (see sensor_manager.cpp)
-extern const float THERMISTOR_SUPPLY_VOLTAGE; // +3V3 rail; only for the logged thermistor_v / aux_v
+extern const float ADC_REFERENCE_VOLTAGE;     // +3V3A (MCP3208 VREF), for the voltages below
+extern const float THERMISTOR_SUPPLY_VOLTAGE; // = ADC_REFERENCE_VOLTAGE; only for the logged thermistor_v / aux_v
+
+// 12 V supply monitor (CH0): +12V (after F1) -- R14 -- CH0 -- R15 -- GND, C14 100 nF
+extern const float SUPPLY_DIVIDER_RATIO;      // (R14 + R15) / R15 = 122k / 22k
+extern const float SUPPLY_CALIBRATION_GAIN;   // 1.0; adjust against a multimeter if needed
+extern const float SUPPLY_LOW_VOLTAGE;        // Warning threshold while the heater is on (10.0 V)
 
 // PID Temp Sensor configuration (channel 1)
 extern const float THERMISTOR_NOMINAL;   // R25 (datasheet 100k)
@@ -37,6 +44,8 @@ extern const float AUX_SERIES_RESISTOR;      // R2 on the PCB (2k)
 extern float livePidTemperature;
 extern float liveAuxTemperature;
 extern unsigned long liveSampleTime;   // millis() of that sample (0 = none yet)
+extern float liveSupplyVoltage;        // Latest 12 V supply reading (V), NAN before the first sample
+extern float averageSupplyVoltage;     // Same, smoothed over ~0.3 s (the heater PWM makes it ripple)
 
 // ADC
 void setupAdc();
@@ -48,6 +57,7 @@ void readTemperaturesNow(float& pidTemp, float& auxTemp, int count = 16);
 
 // ADC counts are float so averaged (oversampled) counts keep their fraction.
 float thermistorAdcToVoltage(float adcValue);  // Node voltage (0-3.3 V), logged as thermistor_v / aux_v
+float adcToSupplyVoltage(float adcValue);      // CH0 code -> 12 V supply voltage, logged as voltage
 float convertThermistorToTemperature(float adcValue);     // PID Temp Sensor
 float convertAuxThermistorToTemperature(float adcValue);  // AUX Temp Sensor
 void testSensorChannels();

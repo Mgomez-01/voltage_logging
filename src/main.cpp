@@ -80,6 +80,9 @@ void setup() {
   Serial.println("===============================================");
   Serial.println(F("ESP8266 Temperature Logger (PID + AUX Temp Sensors)"));
   Serial.println(F("PCB version - MCP3208 12-bit ADC"));
+  // Repeated here: the first LED printout comes before the start-up delay,
+  // before most serial monitors have reconnected after the reset
+  Serial.print(F("Status LED: ")); Serial.println(statusLedDescription());
   Serial.println("===============================================");
 
   // MCP3208 ADC (shares SPI with the SD card, initialised later)
@@ -87,11 +90,15 @@ void setup() {
 
   testSensorChannels();
 
+  // Status LED: cyan while the web server is being prepared
+  setStatusLedStage(LED_STAGE_STARTING);
+
   // Initialize LittleFS
   Serial.print("Initializing LittleFS... ");
   if (!LittleFS.begin()) {
     Serial.println("FAILED!");
     Serial.println("ERROR: LittleFS initialization failed!");
+    setStatusLedStage(LED_STAGE_FAILED);   // Flashing red
     return;
   }
   Serial.println("OK");
@@ -100,7 +107,7 @@ void setup() {
   loadSavedPidGains();
 
   // Setup WiFi Access Point
-  initializeWiFi();
+  bool wifiOk = initializeWiFi();
 
   // Setup web server routes
   setupWebServer();
@@ -118,6 +125,9 @@ void setup() {
   initializeSafetySystem();
   Serial.println("OK");
   Serial.println("Hardware safety: Independent timer-based checks active");
+
+  // Status LED: green = ready for connections (flashing red if the access point failed)
+  setStatusLedStage(wifiOk ? LED_STAGE_READY : LED_STAGE_FAILED);
 
   Serial.println("===============================================");
   Serial.println("SETUP COMPLETE - READY FOR CONNECTIONS");
@@ -204,17 +214,25 @@ void loop() {
 
 
 void readSensors() {
-  // One sample cycle: one conversion of each sensor, back to back (~60 us).
+  // One sample cycle: one conversion each of the PID and AUX Temp Sensors and
+  // the 12 V supply, back to back (~90 us).
   // Updates the live readings (safety checks, status), adds the codes to the
   // PID's average, and, when logging, hands the cycle to addSampleCycle():
   // with averaging off it is logged as one row, with averaging on
   // averageSamples cycles become one row.
   uint16_t pidAdc = readAdcChannel(THERMISTOR_CHANNEL);
   uint16_t auxAdc = readAdcChannel(AUX_THERMISTOR_CHANNEL);
+  uint16_t supplyAdc = readAdcChannel(SUPPLY_CHANNEL);   // 12 V supply sense
   unsigned long now = millis();
   float pidTemp = convertThermistorToTemperature(pidAdc);
   livePidTemperature = pidTemp;
   liveAuxTemperature = convertAuxThermistorToTemperature(auxAdc);
+  float supplyVoltage = adcToSupplyVoltage(supplyAdc);
+  liveSupplyVoltage = supplyVoltage;
+  // Smoothed (time constant ~0.3 s at 6 ms per cycle): the supply can sag
+  // while the heater PWM is on and recover while it is off
+  if (isnan(averageSupplyVoltage)) averageSupplyVoltage = supplyVoltage;
+  else averageSupplyVoltage += 0.02f * (supplyVoltage - averageSupplyVoltage);
   liveSampleTime = now ? now : 1;   // 0 means "no sample yet"
   addControlSample(pidAdc, auxAdc); // PID input: mean of the cycles since its last update
 
@@ -222,8 +240,8 @@ void readSensors() {
 
   SensorReading cycle;
   cycle.timestamp = now;
-  cycle.voltage = 0;                    // No voltage input on the PCB (column kept for old scripts)
-  cycle.voltageAdc = 0;
+  cycle.voltage = supplyVoltage;        // 12 V supply (CH0)
+  cycle.voltageAdc = supplyAdc;
   cycle.temperature = pidTemp;
   cycle.thermistorAdc = pidAdc;
   cycle.auxThermistorAdc = auxAdc;
@@ -261,6 +279,7 @@ void checkSafetyTimeout() {
   }
   // Call heater controller's safety check function
   checkHeaterSafety();
+  checkSupplyVoltage();
 }
 
 // ... (Keep printDebugStats) ...
@@ -273,6 +292,10 @@ void printDebugStats() {
     else Serial.println("Active and monitoring");
     Serial.print("  Last safety check: "); Serial.print((millis() - lastSafetyCheck) / 1000); Serial.println(" seconds ago");
     Serial.print("  Watchdog: "); Serial.println(systemAlive ? "Fed" : "STARVED");
+    Serial.print("Status LED: "); Serial.println(statusLedDescription());
+    Serial.print("12 V supply: "); Serial.print(averageSupplyVoltage, 2); Serial.print(" V");
+    if (supplyLow) Serial.print(F("  *** LOW while heating ***"));
+    Serial.println();
     Serial.print("Data Logging: "); Serial.println(dataLoggingEnabled ? "ENABLED" : "PAUSED");
     Serial.print("WiFi Status: AP Mode - Connected stations: "); Serial.println(WiFi.softAPgetStationNum());
     Serial.print("WebSocket clients: "); Serial.println(webSocket.connectedClients());

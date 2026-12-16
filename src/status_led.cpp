@@ -14,6 +14,35 @@ static const unsigned long LED_UPDATE_MS = 50;
 static const unsigned long LED_FLASH_HALF_PERIOD_MS = 500;   // 1 Hz flashing
 
 static bool ledReady = false;
+static StatusLedStage ledStage = LED_STAGE_BOOTING;
+
+// LED states for the serial printouts (one per meaning, not per colour step)
+enum LedMode : uint8_t {
+  MODE_NONE = 0, MODE_BOOTING, MODE_STARTING, MODE_IDLE, MODE_HEATER,
+  MODE_FAILED, MODE_EMERGENCY_TIMEOUT, MODE_EMERGENCY_OTHER
+};
+static LedMode ledMode = MODE_NONE;
+
+static const __FlashStringHelper* modeText(LedMode mode) {
+  switch (mode) {
+    case MODE_BOOTING:           return F("RED - booting");
+    case MODE_STARTING:          return F("CYAN - preparing the web server");
+    case MODE_IDLE:              return F("GREEN - ready, heater off");
+    case MODE_HEATER:            return F("BLUE->RED - heater on, colour follows PWM");
+    case MODE_FAILED:            return F("FLASHING RED - start-up failed");
+    case MODE_EMERGENCY_TIMEOUT: return F("FLASHING ORANGE - emergency shutdown: heater timeout");
+    case MODE_EMERGENCY_OTHER:   return F("FLASHING YELLOW - emergency shutdown");
+    default:                     return F("off (not started)");
+  }
+}
+
+// Print when the meaning changes
+static void setMode(LedMode mode) {
+  if (mode == ledMode) return;
+  ledMode = mode;
+  Serial.print(F("Status LED: "));
+  Serial.println(modeText(mode));
+}
 static uint32_t lastColour = 0xFFFFFFFF;   // Forces the first Show()
 static unsigned long lastUpdate = 0;
 
@@ -29,11 +58,43 @@ static void showColour(uint8_t r, uint8_t g, uint8_t b) {
   statusLed.Show();
 }
 
+// Colour of a start-up stage (the flashing failure colour is handled in the loop)
+static void showStageColour(StatusLedStage stage) {
+  switch (stage) {
+    case LED_STAGE_BOOTING:  showColour(scale(255), 0, 0); break;          // Red
+    case LED_STAGE_STARTING: showColour(0, scale(255), scale(255)); break; // Cyan
+    case LED_STAGE_READY:    showColour(0, scale(255), 0); break;          // Green
+    case LED_STAGE_FAILED:   showColour(scale(255), 0, 0); break;          // Red (flashes in the loop)
+  }
+}
+
 void setupStatusLed() {
   statusLed.Begin();     // Takes over GPIO3 (RX) for the I2S data output
   ledReady = true;
-  showColour(0, 0, 0);
   Serial.println(F("Status LED: WS2812B on GPIO3 (RX), NeoPixelBus DMA"));
+  setStatusLedStage(LED_STAGE_BOOTING);   // Red as soon as the LED works
+}
+
+void setStatusLedStage(StatusLedStage stage) {
+  ledStage = stage;
+  if (!ledReady) return;
+  switch (stage) {
+    case LED_STAGE_BOOTING:  setMode(MODE_BOOTING); break;
+    case LED_STAGE_STARTING: setMode(MODE_STARTING); break;
+    case LED_STAGE_READY:    setMode(MODE_IDLE); break;
+    case LED_STAGE_FAILED:   setMode(MODE_FAILED); break;
+  }
+  showStageColour(stage);   // setup() blocks, so show it now rather than in the loop
+}
+
+String statusLedDescription() {
+  String text = modeText(ledMode);
+  if (ledMode == MODE_HEATER) {
+    text += F(" (now ");
+    text += String(heaterDutyCycle, 0);
+    text += F("%)");
+  }
+  return text;
 }
 
 void statusLedLoop() {
@@ -43,6 +104,7 @@ void statusLedLoop() {
   lastUpdate = now;
 
   if (emergencyShutdown) {
+    setMode(shutdownReason == SHUTDOWN_TIMEOUT ? MODE_EMERGENCY_TIMEOUT : MODE_EMERGENCY_OTHER);
     bool on = (now / LED_FLASH_HALF_PERIOD_MS) % 2 == 0;
     if (!on) { showColour(0, 0, 0); return; }
     if (shutdownReason == SHUTDOWN_TIMEOUT) showColour(scale(255), scale(64), 0);   // Orange
@@ -50,8 +112,17 @@ void statusLedLoop() {
     return;
   }
 
+  if (ledStage == LED_STAGE_FAILED) {
+    setMode(MODE_FAILED);
+    bool on = (now / LED_FLASH_HALF_PERIOD_MS) % 2 == 0;
+    if (on) showColour(scale(255), 0, 0); else showColour(0, 0, 0);   // Flashing red
+    return;
+  }
+  if (ledStage != LED_STAGE_READY) { showStageColour(ledStage); return; }
+
   bool heaterOn = pidEnabled || heaterEnabled || heaterDutyCycle > 0;
-  if (!heaterOn) { showColour(0, 0, 0); return; }
+  if (!heaterOn) { setMode(MODE_IDLE); showColour(0, scale(255), 0); return; }   // Green: ready / idle
+  setMode(MODE_HEATER);
 
   // Blue (0 %) -> red (100 %), following the PWM duty
   float duty = heaterDutyCycle;

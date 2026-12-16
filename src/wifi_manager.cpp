@@ -4,7 +4,7 @@
 const char* ssid = "ESP8266_VoltageLogger";
 const char* password = "voltage123";
 
-void initializeWiFi() {
+bool initializeWiFi() {
   Serial.print("Setting up WiFi Access Point... ");
   WiFi.mode(WIFI_AP);
   bool apResult = WiFi.softAP(ssid, password);
@@ -16,6 +16,7 @@ void initializeWiFi() {
     Serial.println("FAILED!");
     Serial.println("ERROR: Could not create WiFi Access Point!");
   }
+  return apResult;
 }
 
 void printWiFiStatus() {

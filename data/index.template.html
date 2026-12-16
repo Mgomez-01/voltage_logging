@@ -174,6 +174,10 @@ function resetSystem() {
                 <div class="reading-value" id="currentAuxTemperature" style="color: #FF9800;">--</div>
                 <div class="reading-label">AUX Temp Sensor (°C)</div>
             </div>
+            <div class="reading">
+                <div class="reading-value" id="currentSupply" style="color: #607D8B;">--</div>
+                <div class="reading-label" id="supplyLabel">12 V Supply (V)</div>
+            </div>
         </div>
 
         <div class="stats">
@@ -558,6 +562,15 @@ function resetSystem() {
         function addSensorReading(timestamp, temperature, data) {
             const auxTemperature = data ? validTemp(data.auxTemperature) : null;
             document.getElementById('currentTemperature').textContent = temperature.toFixed(2);
+            // 12 V supply: "supply" from the WebSocket, "supplyVoltage" from /status
+            const supply = data ? (typeof data.supply === 'number' ? data.supply : data.supplyVoltage) : undefined;
+            if (typeof supply === 'number') {
+                const low = !!(data && data.supplyLow);
+                const el = document.getElementById('currentSupply');
+                el.textContent = supply.toFixed(2);
+                el.style.color = low ? '#f44336' : '#607D8B';
+                document.getElementById('supplyLabel').textContent = low ? '12 V Supply (V) - LOW while heating' : '12 V Supply (V)';
+            }
             // The Temperature Control readout shows the sensor the PID controls
             const ctl = data && data.ctl !== undefined ? (data.ctl === 1 ? 'aux' : 'pid')
                       : (data && data.control ? data.control : controlSensor);
@@ -633,6 +646,7 @@ function resetSystem() {
                     document.getElementById('sampleCount').textContent = '0';
                     document.getElementById('currentTemperature').textContent = '--';
                     document.getElementById('currentAuxTemperature').textContent = '--';
+                    document.getElementById('currentSupply').textContent = '--';
                     document.getElementById('logContainer').innerHTML = '<div>Data cleared. New sensor readings will appear here...</div>';
                     alert('Sensor data cleared successfully');
                     listLogFiles();
