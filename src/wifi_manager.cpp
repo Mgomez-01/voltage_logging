@@ -1,12 +1,16 @@
 #include "wifi_manager.h"
+#include "device_config.h"
 
-// WiFi configuration constants
-const char* ssid = "ESP8266_VoltageLogger";
-const char* password = "voltage123";
+// Network name: AP_SSID_PREFIX + last 4 hex digits of the MAC (set in initializeWiFi())
+char ssid[33] = AP_SSID_PREFIX "0000";
+const char* password = AP_PASSWORD;
 
 bool initializeWiFi() {
   Serial.print("Setting up WiFi Access Point... ");
   WiFi.mode(WIFI_AP);
+  uint8_t mac[6];
+  WiFi.softAPmacAddress(mac);
+  snprintf(ssid, sizeof(ssid), "%s%02X%02X", AP_SSID_PREFIX, mac[4], mac[5]);
   bool apResult = WiFi.softAP(ssid, password);
   
   if (apResult) {

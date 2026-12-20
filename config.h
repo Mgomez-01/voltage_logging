@@ -147,7 +147,7 @@
 // =============================================================================
 // HEATER PWM + PID (src/heater_controller.cpp)
 // =============================================================================
-//   HEATER_PWM_PIN       = GPIO16 (D0) -> AOD4144 MOSFET gate
+//   HEATER_PWM_PIN       = GPIO16 (D0) -> IPD031N03L MOSFET gate (Q1)
 //   PWM_FREQUENCY        = 32 Hz via analogWriteFreq(). The core docs list
 //                          100 Hz as the minimum, but core 3.1.2's default
 //                          PWM engine uses 32 Hz (only its fallback path

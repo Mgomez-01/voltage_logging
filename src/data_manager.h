@@ -68,7 +68,9 @@ void addSampleCycle(const SensorReading& cycle);
 void resetRowAverage();   // Drop a partly filled average (mode change, logging start)
 void writeBufferToFile();
 void initializeDataFile();
-void clearDataFile();
+// Delete every data*.log except the current one; -1 if no SD card
+int deleteAllLogs(int* failed = nullptr);
+bool isSafeLogName(const char* name);   // data.log or data_N.log only
 void flushDataBuffer();
 bool initializeSDCard();
 void getNewLogFileName();

@@ -47,6 +47,17 @@ extern unsigned long liveSampleTime;   // millis() of that sample (0 = none yet)
 extern float liveSupplyVoltage;        // Latest 12 V supply reading (V), NAN before the first sample
 extern float averageSupplyVoltage;     // Same, smoothed over ~0.3 s (the heater PWM makes it ripple)
 
+// Page readout: the mean of all sample cycles since the last
+// updateDisplayReadings() call (every WebSocket update, 0.5 s), so the page
+// shows a steady value rather than one noisy cycle. A window that held an
+// open/shorted reading shows -999 for that sensor. NAN until the first update.
+extern float displaySheetTemp;     // PID Temp Sensor (sheet)
+extern float displaySampleTemp;    // AUX Temp Sensor (sample)
+extern float displaySupplyVoltage;
+extern float displaySheetAdc, displaySampleAdc, displaySupplyAdc;  // Mean codes (diagnostics)
+void addDisplaySample(uint16_t pidAdc, uint16_t auxAdc, uint16_t supplyAdc);  // From readSensors()
+void updateDisplayReadings();      // Takes the mean and starts a new window
+
 // ADC
 void setupAdc();
 uint16_t readAdcChannel(uint8_t channel);                 // One conversion, 0-4095

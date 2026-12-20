@@ -166,6 +166,38 @@ unsigned long liveSampleTime = 0;
 float liveSupplyVoltage = NAN;
 float averageSupplyVoltage = NAN;
 
+float displaySheetTemp = NAN;
+float displaySampleTemp = NAN;
+float displaySupplyVoltage = NAN;
+float displaySheetAdc = NAN, displaySampleAdc = NAN, displaySupplyAdc = NAN;
+static uint32_t dispPidSum = 0, dispAuxSum = 0, dispSupplySum = 0;
+static uint16_t dispCount = 0;
+static bool dispPidBad = false, dispAuxBad = false;
+
+void addDisplaySample(uint16_t pidAdc, uint16_t auxAdc, uint16_t supplyAdc) {
+  if (dispCount >= 60000) return;   // Nobody took the mean for minutes; the window is full
+  dispPidSum += pidAdc;
+  dispAuxSum += auxAdc;
+  dispSupplySum += supplyAdc;
+  dispCount++;
+  if (pidAdc <= ADC_SHORTED || pidAdc >= ADC_SATURATED) dispPidBad = true;
+  if (auxAdc <= ADC_SHORTED || auxAdc >= ADC_SATURATED) dispAuxBad = true;
+}
+
+void updateDisplayReadings() {
+  if (dispCount == 0) return;   // No sample this window: keep the last values
+  float n = dispCount;
+  displaySheetAdc = dispPidSum / n;
+  displaySampleAdc = dispAuxSum / n;
+  displaySupplyAdc = dispSupplySum / n;
+  displaySheetTemp = dispPidBad ? -999 : convertThermistorToTemperature(displaySheetAdc);
+  displaySampleTemp = dispAuxBad ? -999 : convertAuxThermistorToTemperature(displaySampleAdc);
+  displaySupplyVoltage = adcToSupplyVoltage(displaySupplyAdc);
+  dispPidSum = dispAuxSum = dispSupplySum = 0;
+  dispCount = 0;
+  dispPidBad = dispAuxBad = false;
+}
+
 void setupAdc() {
   Serial.print(F("Setting up MCP3208 ADC... "));
   pinMode(ADC_CS_PIN, OUTPUT);

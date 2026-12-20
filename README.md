@@ -105,7 +105,7 @@ The MCP3208 is linear (±1 LSB), unlike the ESP8266 ADC (~1.7 % high at mid-scal
 |---|---|
 | Red | Booting: LED, heater output and ADC being set up (~1 s) |
 | Cyan | Preparing the web server: flash file system, WiFi access point, web pages, WebSocket, SD card, safety system |
-| Green | Ready to connect (WiFi `ESP8266_VoltageLogger`, http://192.168.4.1). Stays green while the heater is off |
+| Green | Ready to connect (WiFi `HeaterCtl-XXXX`, http://192.168.4.1). Stays green while the heater is off |
 | Flashing red | Start-up failed: the flash file system (web pages) didn't mount, or the WiFi access point didn't start. See the serial output |
 | Blue → red | Heater on: blue = 0 % PWM, red = 100 %, purple in between |
 | Flashing orange | Emergency shutdown: the heater ran longer than `MAX_HEATER_TIME` (6 h) |
@@ -156,11 +156,75 @@ make deploy                   # build + upload firmware + upload web page + open
 Or step by step:
 ```bash
 pio run -e esp8266 -t upload       # firmware
-pio run -e esp8266 -t uploadfs     # web pages (data/ folder: main page, /tune, /program)
+pio run -e esp8266 -t uploadfs     # web pages (built from web/ into data/*.gz: main page, /tune, /program)
 pio device monitor -b 115200
 ```
 
 Both steps are needed: the firmware and the web page are uploaded separately.
+
+### Web pages
+The page sources are in `web/`: `index.html` (dashboard), `tune.html` and `program.html`. They load the shared
+`common.css` and `common.js` by relative path; `common.js` adds the header, menu, emergency banner and footer.
+Each thing on the pages is defined in one place (see *Where to edit what* below). Elements with an `id` show
+values from the board and are filled in by the script; nothing else written in the pages is changed at run time.
+`tools/build_web.py` copies those two files into each page and writes `data/<page>.gz`. PlatformIO runs it
+before every build and `uploadfs` (`extra_scripts` in `platformio.ini`); `python3 tools/build_web.py` runs it by
+hand. `data/` is generated and not in git: edit the files in `web/`. The board sends the `.gz` as is (one small
+file per page), and the pages load their data from `/state` and the WebSocket.
+
+To look at the pages without a board:
+- open `web/index.html` (or `tune.html`, `program.html`) from disk: the full layout, with empty readings, or
+- run `python3 tools/preview_web.py` and open http://localhost:8000: the pages with made-up live data. Emergency
+  stop and reset work, so the shutdown banner can be seen. Edit a file in `web/` and reload.
+
+The preview's fake device takes a noisy raw sample every `UPDATE_INTERVAL_MS` (set at the top of
+`tools/preview_web.py`, default 100 ms; the board's cycle is 6 ms) or `--interval MS` on the command line, e.g.
+`python3 tools/preview_web.py --interval 6` or `python3 tools/preview_web.py 8001 --interval 1000`. It sends the
+live data exactly as the board does (below), over a WebSocket on the page port + 1, so the dashboard runs the same
+code as on the board. Averaging (dashboard, Data logging card) changes the row rate the same way.
+
+#### Live plot and noise
+The dashboard plots every row the board reads, at the log's rate: with averaging off one row per sample cycle
+(~167 rows/s), with averaging on the mean of N cycles per row. Every 0.5 s the board sends the rows since the last
+update (a short status message, then the rows as a compact binary frame, 6 bytes a row), with the noise
+statistics of all of them (`src/plot_stream.cpp`; at most 100 rows
+per update, thinned evenly past that, which the page then says). The Statistics card shows the rows/s, and for
+each sensor the standard deviation and peak-to-peak over a chosen window (5-60 s). "Measure noise for 30 s" gives
+the mean, standard deviation and peak-to-peak of every row over 30 s, to take a noise floor with the temperature
+steady or the heater off. The plot draws the full spread of the points in each pixel column, so the noise band
+shows at any zoom. Without the WebSocket the page reads `/state` once a second instead.
+
+The switch on the Statistics card turns the statistics off (kept per browser, like the theme): the plot and the
+capture carry on, and min/max/mean, rate, noise and "Measure noise" are not worked out. Turned on again, they are
+worked out from the points already received. The rows/s line and the "Thinned" warning stay visible either way. Cost and limits of the
+stream: `SAFETY_REVIEW.md`.
+
+#### Where to edit what
+| What | File | Where in it |
+|---|---|---|
+| Colours (page, buttons, plot lines, legends, header), fonts, sizes, spacing | `web/common.css` | `:root` block at the top (light theme); the dark theme is the `:root[data-theme=dark]` block just below it |
+| Light / dark switch (header, every page) | `web/common.js` | the button in `HEADER_HTML`; `toggleTheme()` below it. Each browser keeps its own choice (localStorage); until someone picks, the device's own light/dark setting decides |
+| On/off switch look (theme and Statistics switches) | `web/common.css` | `.switch` rules (header colours: `header .switch`) |
+| Statistics on/off | `web/index.html` | `setStatsOn()`; each browser keeps its choice (localStorage) |
+| Styles used on one page only | that page in `web/` | its `<style>` block |
+| Title and menu at the top of every page | `web/common.js` | `HEADER_HTML` at the top |
+| Sensor names (Sheet, Sample) and other labels on more than one page, plot legend text | `web/common.js` | `LABELS` and `LEGEND`, below the header |
+| Shared helpers (requests, toasts, number formats, plot colours and axis steps) | `web/common.js` | below `LABELS` |
+| Text, headings, buttons and notes used on one page | that page in `web/` | in its HTML |
+| Default values in the forms (e.g. step test powers, program hold) | that page in `web/` | the input's `value`, or the page script for per-sensor defaults (tuning page) |
+| Limits (max temperature, heater time limit, sheet-limit and averaging ranges, test and program limits) | the firmware: `src/heater_controller.cpp`, `src/data_manager.cpp`, `src/tuning.cpp`, `src/program.cpp` | the `const` values at the top. The board reports them (`/state`, `/tune/status`, `/program/status`) and the pages show and check those; the pages hold no copies |
+| Device name in the footer, firmware version, Wi-Fi name and password | `src/device_config.h` | the `#define`s |
+
+In a page, `<span data-label="pid"></span>` shows `LABELS.pid`, and `<div class="legend" data-legend="pid aux">`
+builds a plot legend. `tools/preview_web.py` reads the names and limits from `src/` too, so the preview matches
+the firmware.
+
+### Device name, version and Wi-Fi
+`src/device_config.h` holds the firmware version (`FW_VERSION`), the device name shown in the page footer
+(`DEVICE_NAME`; the title at the top of the pages is in `HEADER_HTML` at the top of `web/common.js`), the Wi-Fi name prefix and the Wi-Fi password. The network name is `HeaterCtl-` plus the
+last 4 hex digits of the board's MAC address (e.g. `HeaterCtl-3F2A`), so each board has its own. It is
+printed on the serial port at boot and shown on every page. **Change `AP_PASSWORD` before giving boards
+to other people**: it is still the old default, `voltage123`, and anyone on the network can run the heater.
 
 ### Libraries
 - ESP8266 Arduino core (ESP8266WiFi, ESP8266WebServer, SD, SPI, LittleFS, Ticker)
@@ -174,22 +238,29 @@ PlatformIO installs the external libraries automatically from `platformio.ini`.
 | Storage | Holds | How it gets there |
 |---|---|---|
 | **microSD card** | All sensor data logs (`data*.log`) | Written by the firmware while logging |
-| Internal flash (LittleFS) | The web pages (`data/index.template.html`, `data/tune.html`, `data/program.html`), the saved PID settings (`/pid.json`) and the last setpoint program (`/program.json`), both written by the board | Pages: `pio run -t uploadfs` / `make filesystem`. This also erases `/pid.json` and `/program.json` |
+| Internal flash (LittleFS) | The web pages (`index.html.gz`, `tune.html.gz`, `program.html.gz`, built from `web/`), the saved PID settings (`/pid.json`) and the last setpoint program (`/program.json`), both written by the board | Pages: `pio run -t uploadfs` / `make filesystem`. This also erases `/pid.json` and `/program.json` |
 
 Sensor data is never stored in internal flash.
 
 ## Usage
 
 1. **Insert the SD card** and power the board. The serial monitor should show `SD card initialized.` and `Created new data file: data_N.log`.
-2. **Connect to WiFi**: SSID `ESP8266_VoltageLogger`, password `voltage123`.
+2. **Connect to WiFi**: SSID `HeaterCtl-XXXX` (the last 4 hex digits of the board's MAC; shown on the serial monitor at boot), password from `AP_PASSWORD` in `src/device_config.h` (default `voltage123`).
 3. **Open** `http://192.168.4.1`.
 4. **Start Logging**. Logging is paused at boot. Tick **Average** first to log averaged rows instead of every raw sample (see Averaging below). If the SD card wasn't ready at boot, Start Logging tries to set it up again and shows an error if it still can't create a log file.
-5. **Heater control** (optional):
-   - Set the target temperature (0-130 °C, default 45 °C)
-   - Enable PID, or use manual ON (100%) / OFF (0%)
-   - Keep logging running while the heater is on (see Safety)
-6. **Stop Logging** to flush the RAM buffer to the card.
-7. **Download Data** gets the current log file. The **Log Files on SD Card** panel lists every file so you can download or delete them individually.
+5. **Temperature control** (optional): choose Sheet or Sample as the control sensor, set the setpoint
+   (0-130 °C, default 45 °C) and press **Start PID**. **Stop: heater off** stops the PID and the heater.
+   **Emergency stop** turns the heater off and latches like any other shutdown (reset from the red banner).
+   Manual 100 % power is under **Advanced**.
+6. **Stop** logging to flush the RAM buffer to the card.
+7. **Download current file** gets the log being written. The **Log files** card lists every file to download
+   or delete; the file being written can't be deleted. **Delete all log files** (under Advanced) asks you to
+   type DELETE and keeps the file being written.
+
+The dashboard shows live readings, the plot and the statistics whether or not logging is on. The plot and
+the statistics cover what the page received since it was opened (2 readings per second, each the mean of
+the ~83 sample cycles in that half second). The **Events** card lists the last 16 events (logging, setpoint,
+PID, emergency shutdowns, ...) with clock times from the browser.
 
 ## Data Format
 
@@ -315,7 +386,7 @@ Tests and the gain fit use the selected control sensor (switch it at the top of 
 
 1. **Power step test (PID off).** The heater holds a start power until the selected sensor settles (at least 2 min, trend flatter than 0.15 °C/min), steps to a second power, records the response until it settles, then turns off. Pick powers around the working range: about 25 → 35 % holds the sheet near 85–100 °C and the sample near 60–70 °C. Allow 15–20 min per phase for AUX.
 2. **Model and gains.** The page fits a delay, time constant and gain (°C per % power) to the step response, and suggests PI gains (Skogestad SIMC rule) for three speeds. "Critically damped (recommended)" aims for no overshoot.
-3. **Setpoint test (PID on).** Runs the PID with chosen gains through up to 4 setpoints, holding each, then turns the heater off. It reports overshoot, settling time (±0.5 °C on a 10 s average) and the remaining error for each step.
+3. **Setpoint test (PID on).** Runs the PID with chosen gains through up to 10 setpoints (`TUNE_MAX_SETPOINTS` in `src/tuning.cpp`; setpoints × hold at most 54 min), holding each, then turns the heater off. It reports overshoot, settling time (±0.5 °C on a 10 s average) and the remaining error for each step.
 4. **Apply / Save.** "Apply" sets the selected sensor's running gains. "Save" also stores both sensors' gains, the control sensor and the sheet limit on the board's flash (`/pid.json`), loaded at boot. Uploading the filesystem image (`make filesystem` or `make deploy`) erases them: note them first. `make upload` (firmware only) keeps them.
 
 Safety during tests: the heater turns off if the sheet passes 120 °C, the PID sensor (or, when tuning on AUX, the AUX sensor) faults, an emergency shutdown happens, a test runs over 55 min, or the heater/PID is changed from the main page. "Stop test" turns the heater off at any time. Test data (1 s samples, PID and AUX temperatures, heater power) is kept in RAM and can be downloaded as CSV. Turn logging on as well to keep a full record on the SD card.
@@ -330,31 +401,38 @@ Endpoints: `/tune/step?p1=&p2=&max=` (max 3–20 min per phase), `/tune/setpoint
 - On shutdown the heater PWM goes to 0, PID and logging stop, and any open log file is closed
 - 12 V supply warning (not a shutdown): heater on with the supply below 10 V for 2 s. See "12 V supply monitor".
 - The status LED flashes orange after a heater timeout and yellow after any other shutdown. `/status` reports `emergencyShutdown` and `shutdownReason`, and the serial debug print shows the reason.
-- After a shutdown, use **System Reset** (`/system/reset`). It is refused if the temperature is ≥ 120 °C or the sensor is faulty. It also clears the RAM buffer and replaces the live reading with a fresh one, so old readings can't re-trigger a shutdown. See [RESET_BUFFER_FIX.md](md_info_docs/RESET_BUFFER_FIX.md).
+- **Emergency stop** button (`/emergency`): heater off, latched as shutdown reason "emergency stop button".
+- Stalled-loop heater cut: if the heater is on and no sensor sample was taken for 2 s, the safety Ticker turns the heater output off until sampling resumes (logged as an event). Long operations (SD writes, downloads, deleting files) keep sampling, the safety checks and the PID running between blocks. See [SAFETY_REVIEW.md](SAFETY_REVIEW.md).
+- After a shutdown, a red banner on every page shows the reason, time and sheet temperature, with the reset button (`/system/reset`). It is refused if the temperature is ≥ 120 °C or the sensor is faulty. It also clears the RAM buffer and replaces the live reading with a fresh one, so old readings can't re-trigger a shutdown. See [RESET_BUFFER_FIX.md](md_info_docs/RESET_BUFFER_FIX.md).
 
 ### Network / API
 | Route | Action |
 |---|---|
-| `/` | Main web page |
+| `/` | Dashboard |
+| `/state` | Everything the pages show as one JSON object (device, temps, heater, pid, log, safety); no ADC or SD access |
+| `/events?since=N` | Last 16 events `[seq, device ms, text]` |
+| `/emergency` | Emergency stop: heater off, latched until `/system/reset` |
 | `/tune` | PID tuning page; tests via `/tune/step`, `/tune/setpoint`, `/tune/stop`, `/tune/status`, `/tune/data`; `/pid/save` stores the gains |
 | `/averaging?enabled=&n=` | Averaging on/off and cycles per row |
 | `/pid/sensor?s=pid\|aux&limit=` | Select the control sensor and/or the sheet limit; returns the gains now in use |
 | `/program` | Setpoint program page; runs via `/program/start?steps=60:10,61,62:5&hold=10&end=off\|hold&stoplog=1`, `/program/stop`, `/program/status`, `/program/steps` (current list), `/program/saved` (last list started) |
 | `/start`, `/stop` | Start / stop logging (`/start` returns 503 if no log file can be created) |
-| `/status` | One-shot JSON reading (16 conversions per sensor) and settings: `temperature` (PID Temp Sensor), `auxTemperature` (AUX Temp Sensor), raw MCP3208 codes, divider voltages, `supplyVoltage`, `supplyADC`, `supplyLow`, `emergencyShutdown`, `shutdownReason` |
-| `/logs` | JSON list of log files `{name, size}` |
+| `/status` | Older one-shot JSON (kept for scripts; adds `device`, `firmware`, `built`, `ssid`): reading (16 conversions per sensor) and settings: `temperature` (PID Temp Sensor), `auxTemperature` (AUX Temp Sensor), raw MCP3208 codes, divider voltages, `supplyVoltage`, `supplyADC`, `supplyLow`, `emergencyShutdown`, `shutdownReason` |
+| `/logs` | `{"sd":true,"current":"data_3.log","files":[{name, size}, ...]}` |
 | `/data.csv` | Download the current log file (flushes the RAM buffer first) |
-| `/data.csv?file=<name>` | Download a specific log file |
-| `/logs/delete?file=<name>` | Delete a log file |
-| `/clear` | Delete all `data*.log` files and start a new `data.log` |
+| `/data.csv?file=<name>` | Download a specific log file (`data.log` or `data_N.log` only) |
+| `/logs/delete?file=<name>` | Delete a log file (409 for the file being written) |
+| `/logs/delete-all?confirm=DELETE` | Delete every log file except the one being written (`/clear` is the same) |
 | `/relay/on`, `/relay/off` | Manual heater 100% / 0% (names kept from the relay version) |
 | `/temp/set?temp=X` | Set target temperature |
-| `/pid/enable`, `/pid/disable` | PID on/off |
+| `/pid/enable`, `/pid/disable` | PID on / PID off (off also turns the heater off) |
 | `/pid/params?kp=&ki=&kd=` | Set PID gains |
 | `/heater/status` | Heater/PID JSON |
 | `/system/reset` | Clear emergency shutdown |
 
-HTTP on port 80, WebSocket on port 81, AP IP 192.168.4.1.
+HTTP on port 80, WebSocket on port 81, AP IP 192.168.4.1. The WebSocket sends a reading every 0.5 s,
+logging or not: `{"type":"r","up":ms,"s":sheet,"a":sample,"v":supply,"sp":setpoint,"d":duty,"pid":0|1,"ctl":0|1,"lim":0|1,"low":0|1,"log":0|1,"rows":N,"em":0|1,"ev":lastEventSeq}`
+(temperatures `null` for a faulty sensor).
 
 ## Code Layout
 
@@ -368,13 +446,20 @@ src/
 ├── safety_system.*        # Ticker safety check, watchdog, emergency shutdown
 ├── tuning.*               # PID tuning tests (power step, setpoint), saved gains
 ├── program.*              # setpoint program (experiment) runner
-├── web_interface.*        # HTTP routes, WebSocket, page templating
-├── wifi_manager.*         # access point
+├── web_interface.*        # HTTP routes, /state, WebSocket, serving pages and downloads
+├── wifi_manager.*         # access point (SSID from the MAC)
+├── device_config.h        # firmware version, device name, Wi-Fi name prefix and password
+├── event_log.*            # recent events for the page's Events card
+├── control_service.h      # serviceControl(): sampling, PID, safety checks during long operations
 └── debug_config.h         # centralized debug macros (not used yet, see md_info_docs/DEBUG_MIGRATION_GUIDE.md)
-data/
-├── index.template.html    # main web page (uploaded to LittleFS)
-├── tune.html              # PID tuning page (uploaded to LittleFS)
-└── program.html           # setpoint program page (uploaded to LittleFS)
+web/
+├── index.html             # dashboard
+├── tune.html              # PID tuning page
+├── program.html           # setpoint program page
+└── common.css, common.js  # shared; copied into each page at build time
+tools/build_web.py         # web/ -> data/*.html.gz (run by PlatformIO before build/uploadfs)
+tools/preview_web.py       # the pages with made-up data on http://localhost:8000
+data/                      # generated, uploaded to LittleFS (not in git)
 config.h                   # reference of key settings (not compiled in)
 ```
 
@@ -392,8 +477,8 @@ Debug output is set per file: `main.cpp`, `heater_controller.cpp` and `web_inter
 ### "Slow SD write" or "Write timeout" in the serial monitor
 - Use a faster card (Class 10 / UHS-1) and reformat it FAT32
 
-### Web page doesn't load or says "Template file not found"
-- The web page lives in internal flash. Run `make filesystem` (`pio run -t uploadfs`).
+### Web page doesn't load or says "Page not found"
+- The web pages live in internal flash. Run `make filesystem` (`pio run -t uploadfs`).
 
 ### Heater doesn't turn on
 - Check the 12 V supply reading on the page (or the "12 V supply" line in the serial debug summary). ~0 V with 12 V connected: check J1 polarity (Q2 blocks a reversed supply) and fuse F1 (a tripped PTC resets a minute or so after power is removed)

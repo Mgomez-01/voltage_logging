@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dashboard</title>
+<link rel="stylesheet" href="common.css">
+<style>
+main{max-width:var(--wide-max);margin:0 auto;padding:var(--gap) 20px;display:grid;gap:var(--gap);
+ grid-template-columns:minmax(0,320px) minmax(0,1fr) minmax(0,360px);
+ grid-template-areas:"now plot side" "ctl plot side" "ctl stats side" "adv adv diag";align-items:start}
+#now{grid-area:now}#plotc{grid-area:plot;display:flex;flex-direction:column;align-self:stretch}#ctl{grid-area:ctl}#stats{grid-area:stats}
+#side{grid-area:side;display:flex;flex-direction:column;gap:var(--gap)}#adv{grid-area:adv}#diag{grid-area:diag}
+.read{display:grid;grid-template-columns:1fr auto;align-items:baseline;padding:8px 0;border-bottom:1px solid var(--line)}
+.read:last-child{border:0}.read .k{font-size:13px;color:var(--muted)}.read .k i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:7px;background:currentColor}
+.read .v{font-size:28px;font-weight:650;font-variant-numeric:tabular-nums}.read .s{grid-column:1/-1;font-size:12px;color:var(--muted)}
+.read.big .v{font-size:34px}.read .v.small{font-size:20px}
+.bar{height:6px;border-radius:3px;background:var(--soft);overflow:hidden;grid-column:1/-1;margin-top:4px}.bar span{display:block;height:100%;width:0;background:var(--duty)}
+.grp{padding:12px 0;border-top:1px solid var(--line)}.grp:first-of-type{border:0;padding-top:0}
+.grp h3,.split h3{font-size:13px;margin:0 0 8px;color:var(--muted);font-weight:600}
+.col{display:grid;gap:8px}
+canvas{width:100%;flex:1;min-height:420px;display:block}
+.events{height:170px;overflow:auto;background:var(--soft);border-radius:6px;padding:8px 10px;font:var(--font-mono)}
+.events .w{color:var(--bad-ink);font-weight:600}
+.split{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px 24px}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:middle;background:var(--idle)}
+.dot.on{background:var(--heat);box-shadow:0 0 6px var(--heat)}
+#logState.on{color:var(--ok-ink)}
+.files{max-height:280px;overflow:auto}
+@media(max-width:1250px){main{grid-template-columns:minmax(0,300px) minmax(0,1fr);
+ grid-template-areas:"now plot" "ctl plot" "ctl stats" "side side" "adv adv" "diag diag"}
+ #side{display:grid;grid-template-columns:1fr 1fr;align-items:start}#side .card:last-child{grid-column:1/-1}}
+@media(max-width:800px){main{grid-template-columns:minmax(0,1fr);padding:12px;
+ grid-template-areas:"now" "plot" "ctl" "side" "stats" "adv" "diag"}
+ #side{display:flex}canvas{min-height:260px}}
+</style>
+</head>
+<body>
+<script src="common.js"></script>
+
+<main>
+<section class="card" id="now">
+ <h2>Now <span class="sub" id="nowAge">connecting...</span></h2>
+ <div class="read big"><span class="k"><i class="c-pid"></i><span data-label="pid"></span> <span id="ctlSheet"></span></span><span class="v" id="vSheet">--</span><span class="s" id="sSheet">&nbsp;</span></div>
+ <div class="read big"><span class="k"><i class="c-aux"></i><span data-label="aux"></span> <span id="ctlSample"></span></span><span class="v" id="vSample">--</span><span class="s" id="sSample">&nbsp;</span></div>
+ <div class="read"><span class="k"><i class="c-sp"></i><span data-label="sp"></span></span><span class="v" id="vSp">--</span><span class="s" id="sSp">&nbsp;</span></div>
+ <div class="read"><span class="k"><i class="c-duty"></i><span data-label="duty"></span></span><span class="v" id="vDuty">--</span><div class="bar"><span id="barDuty"></span></div><span class="s" id="sDuty">&nbsp;</span></div>
+ <div class="read"><span class="k"><span data-label="supply"></span></span><span class="v small" id="vSupply">--</span><span class="s flag" id="sSupply" hidden>Low while heating: check the 12 V supply, J1 and fuse F1</span></div>
+</section>
+
+<section class="card" id="plotc">
+ <h2>Temperature and heater power
+  <span class="row tight">
+   <span class="seg" id="win" role="group" aria-label="Plot window">
+    <button data-s="120">2 m</button><button data-s="300">5 m</button><button data-s="900" class="on">15 m</button><button data-s="3600">1 h</button><button data-s="10800">3 h</button><button data-s="21600">6 h</button><button data-s="0">All</button>
+   </span>
+   <button class="ghost" id="pauseBtn" onclick="togglePause()">Pause plot</button>
+   <button class="ghost" onclick="downloadPlot()">Download plotted data</button>
+  </span>
+ </h2>
+ <canvas id="plot" role="img" aria-label="Plot of the sheet, sample and setpoint temperatures and the heater power"></canvas>
+ <div class="legend" data-legend="pid aux sp duty"></div>
+ <p class="note">The plot shows every row the board reads (with the log's averaging setting), from when this page was opened; points older than a few minutes at the raw rate are thinned. The log files on the SD card have the full data.</p>
+</section>
+
+<section class="card" id="ctl">
+ <h2>Temperature control <span class="h2-side"><span class="dot" id="heatDot"></span><span id="heatText">Heater off</span></span></h2>
+ <div class="grp">
+  <h3>Control on</h3>
+  <span class="seg" role="group" aria-label="Sensor the PID controls"><button id="ctlBtnPid" onclick="setControl('pid')"><span data-label="pid"></span></button><button id="ctlBtnAux" onclick="setControl('aux')"><span data-label="aux"></span></button></span>
+  <p class="note" id="ctlNote"></p>
+ </div>
+ <div class="grp">
+  <h3>Setpoint</h3>
+  <div class="row"><label>°C<input type="number" id="spInput" step="0.5"></label><button onclick="setSetpoint()">Set</button></div>
+ </div>
+ <div class="grp col">
+  <button class="go" id="pidStartBtn" onclick="act('/pid/enable','PID started')">Start PID</button>
+  <button class="sec" id="heaterOffBtn" onclick="act('/relay/off','Heater off')">Stop: heater off</button>
+  <button class="stop" onclick="emergencyStop()">Emergency stop</button>
+  <div class="flag" id="limitFlag" hidden><span data-label="pid"></span> limit reached: heater power is being held back</div>
+  <div class="flag" id="faultFlag" hidden></div>
+  <div class="flag" id="busyFlag" hidden></div>
+ </div>
+ <p class="note" id="limitsNote"></p>
+</section>
+
+<section class="card" id="stats">
+ <h2>Statistics <span class="row tight"><span class="sub" id="statsSince"></span><button class="ghost" id="statsReset" onclick="resetStats()">Reset</button>
+  <button class="switch" id="statsBtn" role="switch" aria-checked="true" onclick="setStatsOn(!statsOn)" title="Work out statistics (off: only plot and capture)"><i></i><span>On</span></button></span></h2>
+ <p class="note"><span id="ptRate">--</span></p>
+ <div class="flag" id="thinFlag" hidden></div>
+ <p class="note flat" id="statsOffNote" hidden>Statistics off: the plot and the data capture carry on; min, max, mean, rate and
+  noise are not worked out. Turn them on to see them again (worked out from the points already received).</p>
+ <div id="statsBody">
+ <div class="scroll"><table>
+  <thead><tr><th>Sensor</th><th>Now</th><th>Min</th><th>Max</th><th>Mean</th><th>Rate</th><th>Std dev</th><th>Peak-peak</th></tr></thead>
+  <tbody>
+   <tr><td class="c-pid"><span data-label="pid"></span></td><td id="stS0">--</td><td id="stS1">--</td><td id="stS2">--</td><td id="stS3">--</td><td id="stS4">--</td><td id="stS5">--</td><td id="stS6">--</td></tr>
+   <tr><td class="c-aux"><span data-label="aux"></span></td><td id="stA0">--</td><td id="stA1">--</td><td id="stA2">--</td><td id="stA3">--</td><td id="stA4">--</td><td id="stA5">--</td><td id="stA6">--</td></tr>
+  </tbody>
+ </table></div>
+ <div class="row center mt">
+  <label class="inline">Noise over the last
+   <select id="noiseWin" onchange="renderStats()"><option value="5">5 s</option><option value="10" selected>10 s</option><option value="30">30 s</option><option value="60">60 s</option></select></label>
+  <button class="ghost" id="measBtn" onclick="measureNoise()">Measure noise for 30 s</button>
+ </div>
+ <p class="note" id="measResult"></p>
+ <p class="note">°C. Min, max and mean: since the reset, from the points this page received. Rate: trend over the last
+  minute, °C/min. Std dev and peak-peak: noise of every row the board read in the chosen window (with the log's
+  averaging setting), worked out on the board. Peak-peak includes any drift, so hold the temperature steady (or the
+  heater off) when measuring the noise floor.</p>
+ </div>
+</section>
+
+<div id="side">
+ <section class="card">
+  <h2>Data logging <span id="logState" class="h2-side">○ Stopped</span></h2>
+  <div class="row"><button class="go" id="logStart" onclick="act('/start')">Start</button><button class="stop" id="logStop" onclick="act('/stop')">Stop</button><button class="ghost" onclick="location.href='/data.csv'">Download current file</button></div>
+  <div class="row center mt"><label class="inline"><input type="checkbox" id="avgOn" onchange="setAveraging()"> Average</label><input type="number" id="avgN" aria-label="Sample cycles per row" onchange="setAveraging()"><span class="txt">cycles per row</span></div>
+  <p class="note" id="logNote"></p>
+ </section>
+ <section class="card">
+  <h2>Log files <span class="row tight"><button class="ghost" onclick="listLogs()">Refresh</button></span></h2>
+  <div class="files"><table>
+   <thead><tr><th>File</th><th>Size</th><th><span hidden>Actions</span></th></tr></thead>
+   <tbody id="files"><tr><td colspan="3">Loading...</td></tr></tbody>
+  </table></div>
+  <p class="note">The file being written can't be deleted. Large files take a few minutes to download.</p>
+ </section>
+ <section class="card">
+  <h2>Events</h2>
+  <div class="events" id="events" aria-live="polite"></div>
+ </section>
+</div>
+
+<details class="card" id="adv">
+ <summary>Advanced</summary>
+ <div class="split">
+  <div>
+   <h3>PID gains for <span id="gainsFor" data-label="pid"></span></h3>
+   <div class="row"><label>Kp<input type="number" id="kp" step="0.001"></label><label>Ki<input type="number" id="ki" step="0.0001"></label><label>Kd<input type="number" id="kd" step="0.001"></label><button onclick="applyGains()">Apply</button></div>
+   <p class="note">Each sensor keeps its own gains. Find new ones on the <a href="/tune">PID tuning</a> page.</p>
+  </div>
+  <div>
+   <h3>PID right now</h3>
+   <div class="kv"><b>Error</b><span id="pErr">--</span><b>P term</b><span id="pP">--</span><b>I term</b><span id="pI">--</span><b>D term</b><span id="pD">--</span><b>Output</b><span id="pOut">--</span></div>
+  </div>
+  <div>
+   <h3>Limits and defaults</h3>
+   <div class="row"><label><span><span data-label="pid"></span> limit when on <span data-label="aux"></span> (°C)</span><input type="number" id="limit" step="1"></label><button onclick="setLimit()">Set</button></div>
+   <div class="row mt"><button class="sec" onclick="act('/pid/save')">Save as boot defaults</button></div>
+   <p class="note">Saves the control sensor, both sensors' gains and the sheet limit. Uploading the filesystem image again erases them.</p>
+  </div>
+  <div>
+   <h3>Manual and maintenance</h3>
+   <div class="row"><button class="sec" onclick="manualFull()">Heater 100 % (PID off)</button><button class="stop" onclick="deleteAll()">Delete all log files...</button></div>
+   <p class="note">Delete all asks you to type DELETE and keeps the file being written.</p>
+  </div>
+ </div>
+</details>
+
+<details class="card" id="diag">
+ <summary>Diagnostics</summary>
+ <div class="kv">
+  <b>Firmware</b><span id="dFw">--</span>
+  <b>Address</b><span id="dAddr">--</span>
+  <b>Live data</b><span id="dWs">--</span>
+  <b>Plot stream</b><span id="dPlot">--</span>
+  <b>Raw ADC</b><span id="dAdc">--</span>
+  <b>Free memory</b><span id="dHeap">--</span>
+  <b>Heater pauses</b><span id="dStall">--</span>
+  <b>Hardware</b><span>MCP3208 ADC · <span data-label="pid"></span> 100k NTC (J4) · <span data-label="aux"></span> 10k NTC (J5) · heater on GPIO16</span>
+ </div>
+ <p class="note"><a href="/status" target="_blank">/status</a> and <a href="/state" target="_blank">/state</a> show the raw JSON.</p>
+</details>
+</main>
+
+<script>
+
+// ---------------------------------------------------------------- live data
+var pts = [];            // [deviceMs, sheet, sample, setpoint, duty]
+var MAX_PTS = 60000;     // Older half thinned to every other point past this
+var batches = [];        // Per update: [deviceMs, rows, rows sent, sheet stats, sample stats] (stats: [n, mean, sd, min, max])
+var measure = null;      // Noise measurement in progress
+var winSec = 900, paused = false, last = null, lastAt = 0, ws = null, lastEv = -1;
+var stats;
+
+function resetStats() {
+  stats = {since: Date.now(), s: newStat(), a: newStat()};
+  $('statsSince').textContent = 'since ' + new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+  renderStats();
+}
+
+// Statistics on/off (kept per browser). Off: only plot and capture; nothing
+// below is worked out. On again: recomputed from the points held.
+var statsOn = true;
+try { statsOn = localStorage.getItem('stats') !== 'off'; } catch (e) {}
+function setStatsOn(on) {
+  statsOn = on;
+  try { localStorage.setItem('stats', on ? 'on' : 'off'); } catch (e) {}
+  $('statsBtn').setAttribute('aria-checked', on ? 'true' : 'false');
+  $('statsBtn').querySelector('span').textContent = on ? 'On' : 'Off';
+  $('statsBody').hidden = !on; $('statsOffNote').hidden = on;
+  $('statsSince').hidden = !on; $('statsReset').hidden = !on;
+  if (!on) {
+    if (measure) { measure = null; $('measResult').textContent = 'Noise measurement stopped: statistics are off.'; }
+    $('measBtn').disabled = false;
+    return;
+  }
+  // Rebuild min / max / mean from the points held
+  stats = {since: pts.length ? Date.now() - (pts[pts.length - 1][0] - pts[0][0]) : Date.now(), s: newStat(), a: newStat()};
+  for (var i = 0; i < pts.length; i++) { addStat(stats.s, pts[i][1]); addStat(stats.a, pts[i][2]); }
+  $('statsSince').textContent = 'since ' + new Date(stats.since).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+  renderStats();
+}
+function newStat() { return {n: 0, sum: 0, min: Infinity, max: -Infinity}; }
+function addStat(st, v) { if (v === null) return; st.n++; st.sum += v; if (v < st.min) st.min = v; if (v > st.max) st.max = v; }
+
+// Least-squares slope over the last 60 s, °C/min
+function rate(k) {
+  if (!pts.length) return null;
+  var tEnd = pts[pts.length - 1][0], n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+  for (var i = pts.length - 1; i >= 0 && tEnd - pts[i][0] <= 60000; i--) {
+    var y = pts[i][k]; if (y === null) continue;
+    var x = pts[i][0] / 60000; n++; sx += x; sy += y; sxx += x * x; sxy += x * y;
+  }
+  var den = n * sxx - sx * sx;
+  return (n < 10 || den <= 0) ? null : (n * sxy - sx * sy) / den;
+}
+function fmtRate(r) { return r === null ? '--' : (r >= 0 ? '+' : '') + r.toFixed(2); }
+
+// Combine [n, mean, sd, min, max] statistics (parallel variance)
+function combine(list) {
+  var n = 0, mean = 0, m2 = 0, lo = Infinity, hi = -Infinity;
+  list.forEach(function (x) {
+    if (!x || !x[0]) return;
+    var nb = x[0], mb = x[1], m2b = x[2] * x[2] * (nb - 1), d = mb - mean, nn = n + nb;
+    mean += d * nb / nn; m2 += m2b + d * d * n * nb / nn; n = nn;
+    if (x[3] < lo) lo = x[3]; if (x[4] > hi) hi = x[4];
+  });
+  return n ? {n: n, mean: mean, sd: n > 1 ? Math.sqrt(m2 / (n - 1)) : 0, pp: hi - lo} : null;
+}
+// Statistics of the points themselves (when there are no batches: polling)
+function pointStats(k, fromMs) {
+  var v = [];
+  for (var i = pts.length - 1; i >= 0 && pts[i][0] >= fromMs; i--) if (pts[i][k] !== null) v.push(pts[i][k]);
+  if (!v.length) return null;
+  var lo = Math.min.apply(null, v), hi = Math.max.apply(null, v);
+  return combine([[1, v[0], 0, lo, hi]].concat(v.slice(1).map(function (y) { return [1, y, 0, y, y]; })));
+}
+function noise(k, sec) {
+  var end = pts.length ? pts[pts.length - 1][0] : 0, from = end - sec * 1000;
+  var bs = batches.filter(function (b) { return b[0] > from; });
+  return bs.length ? combine(bs.map(function (b) { return b[k + 2]; })) : pointStats(k, from);
+}
+function renderStats() {
+  renderRate();
+  if (!statsOn) return;
+  var win = +$('noiseWin').value;
+  [['S', 's', 1], ['A', 'a', 2]].forEach(function (x) {
+    var st = stats[x[1]], now = last ? last[x[1]] : null, nz = noise(x[2], win);
+    $('st' + x[0] + '0').textContent = fmtT(now);
+    $('st' + x[0] + '1').textContent = st.n ? st.min.toFixed(2) : '--';
+    $('st' + x[0] + '2').textContent = st.n ? st.max.toFixed(2) : '--';
+    $('st' + x[0] + '3').textContent = st.n ? (st.sum / st.n).toFixed(2) : '--';
+    $('st' + x[0] + '4').textContent = fmtRate(rate(x[2]));
+    $('st' + x[0] + '5').textContent = nz ? nz.sd.toFixed(3) : '--';
+    $('st' + x[0] + '6').textContent = nz ? nz.pp.toFixed(2) : '--';
+  });
+}
+// Rows per second and the "Thinned" warning (shown with statistics off too)
+function renderRate() {
+  // Rows per second over the last 10 s of updates, and whether they were thinned
+  var t1 = batches.length ? batches[batches.length - 1][0] : 0, rows = 0, sent = 0, t0 = Infinity;
+  batches.forEach(function (b) { if (b[0] > t1 - 10000) { rows += b[1]; sent += b[2]; if (b[0] < t0) t0 = b[0]; } });
+  var span = t1 - t0 + 500;   // Each update covers the 0.5 s before it
+  $('ptRate').textContent = rows ? 'The board reads ' + (rows * 1000 / span).toFixed(rows * 1000 / span < 10 ? 1 : 0) + ' rows/s' +
+    (last && last.log !== undefined && shell.state && shell.state.log.avg ? ' (averaging ' + shell.state.log.avgN + ' cycles per row)' : ' (raw: no averaging)') +
+    '; the plot shows ' + (sent * 1000 / span).toFixed(sent * 1000 / span < 10 ? 1 : 0) + ' points/s.'
+    : (shell.wsLive ? 'Waiting for rows...' : 'No live data connection: the plot shows one reading per second, and the noise comes from those.');
+  $('thinFlag').hidden = !(rows && sent < rows);
+  $('thinFlag').textContent = 'Thinned: the plot shows ' + sent + ' of ' + rows + ' rows (the noise figures still use all of them).';
+}
+
+// "Measure noise": statistics of every row over the next 30 s (display only)
+function measureNoise() {
+  measure = {until: Date.now() + 30000, s: [], a: []};
+  $('measBtn').disabled = true;
+  $('measResult').textContent = 'Measuring for 30 s...';
+}
+function measureAdd(ss, sa) {
+  if (!measure) return;
+  measure.s.push(ss); measure.a.push(sa);
+  if (Date.now() < measure.until) return;
+  var f = function (c) { return c ? 'mean ' + c.mean.toFixed(3) + ' °C, std dev ' + c.sd.toFixed(3) + ', peak-peak ' + c.pp.toFixed(2) + ' (' + c.n + ' rows)' : 'no data'; };
+  $('measResult').textContent = 'Noise over 30 s: ' + LABELS.pid + ' ' + f(combine(measure.s)) + '. ' + LABELS.aux + ' ' + f(combine(measure.a)) + '.';
+  measure = null;
+  $('measBtn').disabled = false;
+}
+
+function onReading(r) {
+  last = r; lastAt = Date.now();
+  if (r.pn !== undefined) {   // Every row since the last update (binary frame, see plot_stream.cpp)
+    var b = r.bin, nb = b ? (b.byteLength - 4) / 6 : 0, t = b ? b.getUint32(0, true) : 0;
+    for (var j = 0; j < nb; j++) {
+      var o = 4 + j * 6, rs = b.getInt16(o + 2, true), ra = b.getInt16(o + 4, true);
+      t += b.getUint16(o, true);
+      var ps = rs === -32768 ? null : rs / 100, pa = ra === -32768 ? null : ra / 100;
+      pts.push([t, ps, pa, r.sp, r.d]);
+      if (statsOn) { addStat(stats.s, ps); addStat(stats.a, pa); }
+    }
+    batches.push([r.up, r.pn, nb, r.ps, r.pa]);
+    while (batches.length && batches[0][0] < r.up - 65000) batches.shift();
+    if (statsOn) measureAdd(r.ps, r.pa);
+  } else {     // One reading (polling /state)
+    pts.push([r.up, r.s, r.a, r.sp, r.d]);
+    if (statsOn) { addStat(stats.s, r.s); addStat(stats.a, r.a); }
+    if (statsOn) measureAdd(r.s === null ? null : [1, r.s, 0, r.s, r.s], r.a === null ? null : [1, r.a, 0, r.a, r.a]);
+  }
+  if (pts.length > MAX_PTS) {   // Keep every other point in the older half
+    var half = pts.length >> 1, kept = [];
+    for (var i = 0; i < half; i += 2) kept.push(pts[i]);
+    pts = kept.concat(pts.slice(half));
+  }
+  var ctlAux = r.ctl === 1;
+  $('vSheet').textContent = fmtT(r.s) + ' °C';
+  $('vSample').textContent = fmtT(r.a) + ' °C';
+  $('ctlSheet').textContent = ctlAux ? '' : '(controlled)';
+  $('ctlSample').textContent = ctlAux ? '(controlled)' : '';
+  var rs = rate(1), ra = rate(2), ctlT = ctlAux ? r.a : r.s;
+  $('sSheet').textContent = r.s === null ? 'Sensor fault or not connected (J4)' : subLine(rs, r.pid && !ctlAux ? diffText(ctlT, r.sp) : '');
+  $('sSample').textContent = r.a === null ? 'Sensor fault or not connected (J5)' : subLine(ra, r.pid && ctlAux ? diffText(ctlT, r.sp) : '');
+  $('vSp').textContent = r.sp.toFixed(1) + ' °C';
+  $('sSp').textContent = r.pid ? 'PID on, controlling on ' + LABELS[ctlAux ? 'aux' : 'pid'] : 'PID off';
+  $('vDuty').textContent = r.d.toFixed(1) + ' %';
+  $('barDuty').style.width = Math.min(100, r.d) + '%';
+  $('vSupply').textContent = r.v === null ? '--' : r.v.toFixed(2) + ' V';
+  $('sSupply').hidden = !r.low;
+  $('heatDot').className = 'dot' + (r.d > 0 ? ' on' : '');
+  $('heatText').textContent = r.d > 0 ? 'Heater on' : 'Heater off';
+  $('limitFlag').hidden = !r.lim;
+  if (r.em && !(shell.state && shell.state.safety.em)) refreshState();   // Show the banner at once
+  if (r.ev !== lastEv) { loadEvents(); if (lastEv !== -1) refreshState(); }
+  renderStats();
+  schedulePlot();
+}
+function subLine(r, extra) {
+  return [r === null ? '' : fmtRate(r) + ' °C/min', extra].filter(Boolean).join(' · ') || '\u00a0';
+}
+function diffText(t, sp) {
+  if (t === null) return '';
+  var d = sp - t;
+  return Math.abs(d) < 0.05 ? 'at setpoint' : Math.abs(d).toFixed(2) + (d > 0 ? ' below' : ' above') + ' setpoint';
+}
+
+function connectWs() {
+  // The board: port 81. tools/preview_web.py: its own port + 1
+  var port = location.port && location.port !== '80' ? +location.port + 1 : 81;
+  try { ws = new WebSocket('ws://' + location.hostname + ':' + port + '/'); } catch (e) { ws = null; return; }
+  ws.onopen = function () { shell.wsLive = true; };
+  ws.binaryType = 'arraybuffer';
+  var pending = null;   // An update whose rows come in the binary frame after it
+  ws.onmessage = function (e) {
+    if (typeof e.data !== 'string') {
+      if (pending) { pending.bin = new DataView(e.data); onReading(pending); pending = null; }
+      return;
+    }
+    var r; try { r = JSON.parse(e.data); } catch (x) { return; }
+    if (r.type !== 'r') return;
+    if (pending) onReading(pending);   // Its rows never came: show the readings anyway
+    pending = null;
+    if (r.pb) pending = r; else onReading(r);
+  };
+  ws.onclose = function () { shell.wsLive = false; ws = null; setTimeout(connectWs, 3000); };
+}
+
+// Live pill and "updated n s ago"
+if (!PREVIEW) setInterval(function () {
+  var age = lastAt ? (Date.now() - lastAt) / 1000 : null;
+  $('nowAge').textContent = age === null ? 'waiting for data' : (age < 2 ? 'live' : 'updated ' + Math.round(age) + ' s ago');
+  if (!(shell.state && shell.state.safety.em)) {
+    if (age !== null && age < 3) setPill(shell.wsLive ? 'Connected · live' : 'Connected · polling', 'ok');
+    else if (shell.failures >= 2) setPill('No connection', 'bad');
+  }
+}, 1000);
+
+// Without the WebSocket, take one reading a second from /state
+function pollState() {
+  if (!shell.wsLive) refreshState();
+  setTimeout(pollState, 1000);
+}
+if (!PREVIEW) pollState();
+
+onState(function (s) {
+  if (!shell.wsLive && !(last && last.up === s.up)) {   // Polling: turn /state into a reading (each one once)
+    onReading({up: s.up, s: s.temps.sheet, a: s.temps.sample, v: s.temps.supply, sp: s.pid.target, d: s.heater.duty,
+      pid: s.pid.on, ctl: s.pid.ctl === 'aux' ? 1 : 0, lim: s.pid.limited, low: s.temps.supplyLow, log: s.log.on,
+      rows: s.log.rows, em: s.safety.em, ev: s.ev});
+  }
+  renderControls(s);
+});
+
+// ---------------------------------------------------------------- controls
+var shown = {};
+// Fill an input from the device, unless the user is editing it
+function setInput(id, v) {
+  var e = $(id);
+  if (document.activeElement === e) return;
+  if (shown[id] !== v) { e.value = v; shown[id] = v; }
+}
+
+function renderControls(s) {
+  var p = s.pid, h = s.heater, lg = s.log, aux = p.ctl === 'aux';
+  $('ctlBtnPid').className = aux ? '' : 'on';
+  $('ctlBtnAux').className = aux ? 'on' : '';
+  $('ctlNote').textContent = aux ? LABELS.pid + ' is capped at ' + p.limit.toFixed(0) + ' °C while controlling on ' + LABELS.aux + '.' : '';
+  $('gainsFor').textContent = sensorName(p.ctl);
+  setInput('spInput', p.target.toFixed(2).replace(/0$/, ''));
+  $('spInput').max = h.maxTemp;
+  setInput('kp', p.kp.toFixed(3)); setInput('ki', p.ki.toFixed(4)); setInput('kd', p.kd.toFixed(3));
+  setInput('limit', p.limit.toFixed(0));
+  $('limit').min = p.limitMin; $('limit').max = p.limitMax;
+  $('pidStartBtn').disabled = p.on || s.safety.em;
+  $('pidStartBtn').textContent = p.on ? 'PID running' : 'Start PID';
+  $('heaterOffBtn').disabled = !(p.on || h.duty > 0);
+  $('faultFlag').hidden = !p.fault; $('faultFlag').textContent = p.fault ? 'PID stopped: ' + p.fault : '';
+  $('busyFlag').hidden = !(s.program || s.tuning);
+  $('busyFlag').textContent = s.program ? 'A setpoint program is running (Setpoint program page). Changing the heater here stops it.' :
+    s.tuning ? 'A tuning test is running (PID tuning page). Changing the heater here stops it.' : '';
+  $('limitsNote').textContent = 'Shuts down above ' + h.maxTemp.toFixed(0) + ' °C on the sheet, and after ' + (h.maxMin / 60) + ' h of continuous heating.';
+  $('sDuty').textContent = h.duty > 0 ? (h.manual ? 'Manual · ' : '') + 'on for ' + fmtDuration(h.runtime) + ' of the ' + (h.maxMin / 60) + ' h limit' : 'Off';
+  $('pErr').textContent = p.on ? (p.err >= 0 ? '+' : '') + p.err.toFixed(2) + ' °C' : '--';
+  $('pP').textContent = p.on ? p.p.toFixed(2) + ' %' : '--';
+  $('pI').textContent = p.on ? p.i.toFixed(2) + ' %' : '--';
+  $('pD').textContent = p.on ? p.d.toFixed(2) + ' %' : '--';
+  $('pOut').textContent = p.on ? p.out.toFixed(1) + ' %' : '--';
+  // Logging
+  $('logStart').disabled = lg.on;
+  $('logStop').disabled = !lg.on;
+  $('logState').textContent = lg.on ? '● Recording' : '○ Stopped';
+  $('logState').className = lg.on ? 'on' : '';
+  $('avgOn').checked = lg.avg;
+  setInput('avgN', lg.avgN);
+  $('avgN').min = lg.avgMin; $('avgN').max = lg.avgMax;
+  var rowText = lg.avg ? 'one row per ' + lg.avgN + ' cycles (~' + (lg.avgN * (s.plot ? s.plot.cycleMs : 6) / 1000).toFixed(2) + ' s)' : 'raw rows, up to ~167 per second (~66 MB/h)';
+  $('logNote').innerHTML = (lg.file ? (lg.on ? 'Writing ' : 'Next rows go to ') + '<b>' + esc(lg.file) + '</b>, ' : 'No SD card log file: insert a card and press Start. ') +
+    lg.rows.toLocaleString() + ' rows since boot. ' + esc(rowText) + '. A new file starts every ' + lg.maxFileMB + ' MB.';
+  if (lg.file !== shown.logFile) { shown.logFile = lg.file; listLogs(); }
+  // Diagnostics
+  var d = s.device, t = s.temps;
+  $('dFw').textContent = d.fw + ', built ' + d.built;
+  $('dAddr').textContent = d.ip + ' on Wi-Fi “' + d.ssid + '” (' + d.stations + ' connected)';
+  $('dWs').textContent = (shell.wsLive ? 'WebSocket' : 'polling /state (WebSocket not connected)') + ', ' + d.viewers + ' live viewer(s)';
+  var pl = s.plot;
+  if (pl) $('dPlot').textContent = 'up to ' + pl.cap + ' of ' + pl.max + ' rows per update; last send ' + pl.lastMs.toFixed(1) + ' ms, highest ' +
+    pl.maxMs.toFixed(1) + ' ms (budget ' + pl.budgetMs + ' ms)' + (pl.lost ? '; ' + pl.lost + ' rows lost to stalls' : '');
+  $('dAdc').textContent = LABELS.pid + ' ' + t.sheetAdc + ' · ' + LABELS.aux + ' ' + t.sampleAdc + ' · Supply ' + t.supplyAdc + ' (of 4096)';
+  $('dHeap').textContent = d.heap.toLocaleString() + ' bytes';
+  $('dStall').textContent = s.safety.stallCuts ? s.safety.stallCuts + ' since boot (control loop stalled > 2 s; see Events)' : 'none since boot';
+}
+
+function setControl(c) { act('/pid/sensor?s=' + c, 'Controlling on ' + sensorName(c)); }
+function setSetpoint() {
+  var v = parseFloat($('spInput').value);
+  if (isNaN(v)) { toast('Enter a setpoint', true); return; }
+  shown.spInput = null;
+  act('/temp/set?temp=' + encodeURIComponent(v), 'Setpoint ' + v + ' °C');
+}
+function applyGains() {
+  var q = ['kp', 'ki', 'kd'].map(function (k) { return k + '=' + encodeURIComponent($(k).value); }).join('&');
+  shown.kp = shown.ki = shown.kd = null;
+  act('/pid/params?' + q, 'Gains applied');
+}
+function setLimit() { shown.limit = null; act('/pid/sensor?limit=' + encodeURIComponent($('limit').value), LABELS.pid + ' limit set'); }
+function setAveraging() {
+  act('/averaging?enabled=' + ($('avgOn').checked ? 1 : 0) + '&n=' + encodeURIComponent($('avgN').value)).catch(function () {});
+}
+function emergencyStop() { act('/emergency', 'Emergency stop: heater off'); }
+function manualFull() {
+  if (!confirm('Turn the heater on at 100 % with the PID off? It stays on until you stop it, a safety limit trips, or ' + (shell.state ? shell.state.heater.maxMin / 60 + ' h pass.' : 'the heating time limit passes.'))) return;
+  act('/relay/on', 'Heater on at 100 %');
+}
+
+// ---------------------------------------------------------------- log files
+function mb(b) { return (b / 1e6).toFixed(b < 1e7 ? 2 : 1) + ' MB'; }
+function listLogs() {
+  fetch('/logs', {cache: 'no-store'}).then(function (r) { return r.json(); }).then(function (d) {
+    var tb = $('files');
+    if (!d.sd) { tb.innerHTML = '<tr><td colspan="3">No SD card found.</td></tr>'; return; }
+    d.files.sort(function (a, b) { return num(b.name) - num(a.name); });
+    if (!d.files.length) { tb.innerHTML = '<tr><td colspan="3">No log files.</td></tr>'; return; }
+    tb.innerHTML = d.files.map(function (f) {
+      var cur = f.name === d.current, n = encodeURIComponent(f.name);
+      return '<tr><td>' + esc(f.name) + (cur ? '<span class="tag">current</span>' : '') + '</td><td>' + mb(f.size) + '</td><td>' +
+        '<button class="ghost" data-get="' + n + '" aria-label="Download ' + esc(f.name) + '">Get</button>' +
+        (cur ? '' : ' <button class="stop" data-del="' + esc(f.name) + '" aria-label="Delete ' + esc(f.name) + '">✕</button>') + '</td></tr>';
+    }).join('');
+  }).catch(function () { $('files').innerHTML = '<tr><td colspan="3">Could not read the file list.</td></tr>'; });
+}
+function num(name) { var m = /_(\d+)\./.exec(name); return m ? +m[1] : 0; }
+$('files').addEventListener('click', function (e) {
+  var get = e.target.getAttribute('data-get');
+  if (get) { location.href = '/data.csv?file=' + get; return; }
+  var name = e.target.getAttribute('data-del');
+  if (!name || !confirm('Delete ' + name + ' from the SD card? This can’t be undone.')) return;
+  act('/logs/delete?file=' + encodeURIComponent(name)).then(listLogs, function () {});
+});
+function deleteAll() {
+  var keep = shell.state && shell.state.log.file ? ' except ' + shell.state.log.file + ' (being written)' : '';
+  var t = prompt('Delete ALL log files on the SD card' + keep + '? This can’t be undone.\n\nType DELETE to confirm.');
+  if (t === null) return;
+  if (t !== 'DELETE') { toast('Nothing deleted: type DELETE in capitals to confirm', true); return; }
+  act('/logs/delete-all?confirm=DELETE').then(listLogs, function () {});
+}
+
+// ---------------------------------------------------------------- events
+function loadEvents() {
+  fetch('/events', {cache: 'no-store'}).then(function (r) { return r.json(); }).then(function (d) {
+    lastEv = d.seq;
+    var base = Date.now() - d.now;   // Device ms -> local time
+    $('events').innerHTML = d.ev.slice().reverse().map(function (e) {
+      var t = new Date(base + e[1]).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'});
+      var warn = /EMERGENCY|stalled|Gap|stopped \(client/.test(e[2]);
+      return '<div' + (warn ? ' class="w"' : '') + '>' + t + ' ' + esc(e[2]) + '</div>';
+    }).join('') || 'No events yet.';
+  }).catch(function () {});
+}
+
+// ---------------------------------------------------------------- plot
+var plotPending = false;
+function schedulePlot() {
+  if (paused || plotPending) return;
+  plotPending = true;
+  requestAnimationFrame(function () { plotPending = false; drawPlot(); });
+}
+function togglePause() { paused = !paused; $('pauseBtn').textContent = paused ? 'Resume plot' : 'Pause plot'; if (!paused) drawPlot(); }
+var winBtns = document.querySelectorAll('#win button');
+for (var i = 0; i < winBtns.length; i++) winBtns[i].addEventListener('click', function () {
+  for (var j = 0; j < winBtns.length; j++) winBtns[j].className = '';
+  this.className = 'on'; winSec = +this.getAttribute('data-s'); drawPlot();
+});
+// Index of the first point in the plot window
+function firstVisible() {
+  if (!pts.length) return 0;
+  var tEnd = pts[pts.length - 1][0], from = winSec ? tEnd - winSec * 1000 : -Infinity;
+  var lo = 0, hi = pts.length;
+  while (lo < hi) { var m = (lo + hi) >> 1; if (pts[m][0] < from) lo = m + 1; else hi = m; }
+  return lo;
+}
+function visible() { return pts.slice(firstVisible()); }
+function drawPlot() {
+  var c = $('plot'), dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+  if (!w || !h) return;
+  // Resize the canvas only when its size changed (a resize clears and reallocates it)
+  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+  var g = c.getContext('2d'), cs = getComputedStyle(document.body);
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  g.font = cssVar('--plot-font');
+  var line = cs.getPropertyValue('--line'), muted = cs.getPropertyValue('--muted');
+  var v = pts, i0 = firstVisible();   // The window is v[i0 ..] (no copy)
+  if (v.length - i0 < 2) { g.fillStyle = muted; g.fillText('Waiting for readings...', 50, h / 2); return; }
+  var L = 46, R = 44, T = 10, B = 26, pw = w - L - R, ph = h - T - B;
+  // A set window fills the plot width (data starts partway in while the page is new)
+  var t1 = v[v.length - 1][0], t0 = winSec ? t1 - winSec * 1000 : v[i0][0], span = Math.max(1000, t1 - t0);
+  var lo = Infinity, hi = -Infinity;
+  for (var q = i0; q < v.length; q++) {
+    var pq = v[q];
+    for (var k = 1; k <= 3; k++) { var yq = pq[k]; if (yq !== null) { if (yq < lo) lo = yq; if (yq > hi) hi = yq; } }
+  }
+  if (lo === Infinity) { lo = 20; hi = 30; }
+  var pad = Math.max(0.5, (hi - lo) * 0.08); lo -= pad; hi += pad;
+  var X = function (t) { return L + pw * (t - t0) / span; };
+  var Y = function (x) { return T + ph * (1 - (x - lo) / (hi - lo)); };
+  var YD = function (x) { return T + ph * (1 - x / 100); };
+  g.strokeStyle = line; g.fillStyle = muted; g.lineWidth = 1;
+  var ys = niceStep((hi - lo) / 6);
+  for (var y = Math.ceil(lo / ys) * ys; y <= hi; y += ys) {
+    g.beginPath(); g.moveTo(L, Y(y)); g.lineTo(L + pw, Y(y)); g.stroke();
+    g.fillText(+y.toFixed(2) + '°', 4, Y(y) + 4);
+  }
+  for (var d = 0; d <= 100; d += 25) g.fillText(d + '%', L + pw + 6, YD(d) + 4);
+  var secs = span / 1000, xs = (secs <= 180 ? niceStep(secs / 6) : niceStep(secs / 60 / 6) * 60) * 1000;
+  for (var t = t1; t >= t0 - 1; t -= xs) {
+    g.beginPath(); g.moveTo(X(t), T); g.lineTo(X(t), T + ph); g.stroke();
+    var ago = Math.round((t1 - t) / 1000), lab;
+    if (ago === 0) lab = 'now';
+    else if (secs <= 180) lab = '-' + ago + ' s';
+    else if (ago >= 7200) lab = '-' + +(ago / 3600).toFixed(1) + ' h';
+    else lab = '-' + +(ago / 60).toFixed(1) + ' min';
+    g.fillText(lab, Math.min(Math.max(L, X(t) - 18), L + pw - 24), h - 8);
+  }
+  // Each pixel column draws its first, lowest, highest and last value, so
+  // every point's spread (the noise) shows however many points there are
+  function series(k, Yf, col, dash, lw) {
+    g.strokeStyle = col; g.lineWidth = lw || 1.5; g.setLineDash(dash || []); g.beginPath();
+    var pen = false, bx = null, first, mn, mx, lastV;
+    function flush() {
+      if (bx === null) return;
+      if (pen) g.lineTo(bx, Yf(first)); else { g.moveTo(bx, Yf(first)); pen = true; }
+      if (mn !== mx) { g.lineTo(bx, Yf(mn)); g.lineTo(bx, Yf(mx)); }
+      g.lineTo(bx, Yf(lastV));
+      bx = null;
+    }
+    for (var i = i0; i < v.length; i++) {
+      var p = v[i], y = p[k];
+      if (y === null) { flush(); pen = false; continue; }
+      var x = Math.round(X(p[0]));
+      if (x !== bx) { flush(); bx = x; first = mn = mx = lastV = y; }
+      else { if (y < mn) mn = y; if (y > mx) mx = y; lastV = y; }
+    }
+    flush();
+    g.stroke(); g.setLineDash([]); g.lineWidth = 1;
+  }
+  series(4, YD, cs.getPropertyValue('--duty'), [3, 3], 1.5);
+  series(3, Y, cs.getPropertyValue('--sp'), [6, 4]);
+  series(2, Y, cs.getPropertyValue('--aux'));
+  series(1, Y, cs.getPropertyValue('--pid'));
+}
+if (window.ResizeObserver) new ResizeObserver(function () { drawPlot(); }).observe($('plot'));
+else window.addEventListener('resize', drawPlot);
+
+function downloadPlot() {
+  var v = visible();
+  if (!v.length) { toast('Nothing plotted yet', true); return; }
+  var base = shell.state ? shell.stateAt - shell.state.up : Date.now() - v[v.length - 1][0];
+  var rows = ['device_ms,local_time,sheet_c,sample_c,setpoint_c,heater_pct'];
+  v.forEach(function (p) {
+    rows.push([p[0], new Date(base + p[0]).toISOString(), p[1] === null ? '' : p[1], p[2] === null ? '' : p[2], p[3], p[4]].join(','));
+  });
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([rows.join('\n') + '\n'], {type: 'text/csv'}));
+  a.download = 'plot_' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.csv';
+  document.body.appendChild(a); a.click(); a.remove();
+}
+
+resetStats();
+setStatsOn(statsOn);
+startShell(5000);
+shell.ownsPill = !PREVIEW;
+if (!PREVIEW) { connectWs(); loadEvents(); listLogs(); }
+</script>
+</body>
+</html>

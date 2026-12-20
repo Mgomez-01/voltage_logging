@@ -1,4 +1,6 @@
 #include "safety_system.h"
+#include "sensor_manager.h"
+#include "event_log.h"
 
 // Hardware-based Safety System
 Ticker safetyTimer;           // Hardware timer for safety checks
@@ -9,6 +11,12 @@ volatile bool emergencyShutdown = false;     // Emergency shutdown flag
 volatile uint8_t shutdownReason = SHUTDOWN_NONE;
 const unsigned long SAFETY_CHECK_INTERVAL = 500;  // Safety check every 500ms
 const unsigned long WATCHDOG_TIMEOUT = 10000;     // 10 second watchdog timeout
+unsigned long shutdownAtMs = 0;
+float shutdownSheetTemp = NAN;
+const unsigned long STALL_CUT_MS = 2000;
+volatile bool stallCut = false;
+volatile unsigned long stallCutAtMs = 0;
+unsigned long stallCutCount = 0;
 
 void IRAM_ATTR hardwareSafetyCheck() {
   lastSafetyCheck = millis();
@@ -20,6 +28,25 @@ void IRAM_ATTR hardwareSafetyCheck() {
     if (!emergencyShutdown) shutdownReason = SHUTDOWN_TIMEOUT;
     emergencyShutdown = true;
   }
+  // Stalled-loop cut (see safety_system.h): no sample for STALL_CUT_MS while heating
+  unsigned long sampleAt = liveSampleTime;
+  if (!stallCut && heaterDutyCycle > 0 && sampleAt != 0 && millis() - sampleAt > STALL_CUT_MS) {
+    analogWrite(HEATER_PWM_PIN, 0);
+    stallCutAtMs = millis();
+    stallCut = true;
+  }
+}
+
+void restoreAfterStallCut() {
+  if (!stallCut) return;
+  if (liveSampleTime == 0 || millis() - liveSampleTime > 100) return;   // Still no fresh sample
+  unsigned long pausedMs = millis() - stallCutAtMs;
+  stallCut = false;
+  stallCutCount++;
+  if (!emergencyShutdown && heaterDutyCycle > 0) {
+    analogWrite(HEATER_PWM_PIN, (int)((heaterDutyCycle / 100.0) * PWM_RANGE));
+  }
+  logEvent(PSTR("Heater paused %lu ms: control loop stalled"), pausedMs);
 }
 
 void IRAM_ATTR watchdogCheck() {
@@ -57,8 +84,22 @@ const char* shutdownReasonText() {
     case SHUTDOWN_SENSOR:       return "temperature sensor fault";
     case SHUTDOWN_WATCHDOG:     return "watchdog";
     case SHUTDOWN_SAFETY_TIMER: return "safety timer stopped";
+    case SHUTDOWN_MANUAL:       return "emergency stop button";
     default:                    return emergencyShutdown ? "unknown" : "";
   }
+}
+
+void noteEmergencyState() {
+  static bool seen = false;
+  if (!emergencyShutdown) { seen = false; return; }
+  if (seen) return;
+  seen = true;
+  shutdownAtMs = millis();
+  shutdownSheetTemp = livePidTemperature;
+  if (isnan(shutdownSheetTemp) || shutdownSheetTemp < -50 || shutdownSheetTemp > 300)
+    logEvent(PSTR("EMERGENCY SHUTDOWN: %s"), shutdownReasonText());
+  else
+    logEvent(PSTR("EMERGENCY SHUTDOWN: %s (sheet %.1f C)"), shutdownReasonText(), shutdownSheetTemp);
 }
 
 void feedWatchdog() {

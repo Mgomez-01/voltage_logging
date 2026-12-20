@@ -2,6 +2,8 @@
 #include "safety_system.h"
 #include "heater_controller.h"  // PID gains written with each row
 #include "sensor_manager.h"     // thermistorAdcToVoltage()
+#include "control_service.h"    // serviceControl() during long SD operations
+#include "event_log.h"
 
 // CSV header. The first six columns are the original format; the rest were
 // appended so older analysis scripts that read by column name keep working.
@@ -122,12 +124,31 @@ unsigned long writeStartTime = 0;
 const unsigned long MAX_WRITE_TIME = 5000;  // 5 second max write time (less than 8 sec watchdog)
 
 bool initializeSDCard() {
+  // SD.begin() returns at once when the card is already mounted, so this is
+  // cheap to call before every SD operation
+  static bool reported = false;
   if (!SD.begin(SS)) {
     Serial.println("ERROR: SD card initialization failed!");
+    reported = false;
     return false;
   }
-  Serial.println("SD card initialized.");
+  if (!reported) Serial.println("SD card initialized.");
+  reported = true;
   return true;
+}
+
+// data.log, data_1.log ... data_99999.log: the only names the web page may
+// download or delete (no paths, nothing else on the card)
+bool isSafeLogName(const char* name) {
+  if (strncmp(name, "data", 4) != 0) return false;
+  const char* p = name + 4;
+  if (*p == '_') {
+    p++;
+    int digits = 0;
+    while (*p >= '0' && *p <= '9') { p++; digits++; }
+    if (digits < 1 || digits > 5) return false;
+  }
+  return strcmp(p, ".log") == 0;
 }
 
 void getNewLogFileName() {
@@ -172,18 +193,18 @@ void writeBufferToFile() {
     writeInProgress = true;
     writeStartTime = millis();
     
-    // Feed watchdog before potentially long write operation
-    feedWatchdog();
-    Serial.println("[WATCHDOG] Fed before file write operation");
+    // Keep control and the safety checks running during the write (SD card
+    // operations can take from ms to seconds); see control_service.h
+    serviceControl();
     
     // Check if we need to rotate to a new file (prevent 4GB limit crash)
     if (SD.exists(logFileName)) {
-        feedWatchdog();  // Feed during rotation check
+        serviceControl();
         File sizeCheck = SD.open(logFileName, FILE_READ);
         if (sizeCheck) {
             unsigned long currentSize = sizeCheck.size();
             sizeCheck.close();
-            feedWatchdog();  // Feed after size check
+            serviceControl();
             
             if (currentSize >= MAX_FILE_SIZE) {
                 Serial.print("FILE ROTATION: Current file reached ");
@@ -192,7 +213,7 @@ void writeBufferToFile() {
                 Serial.print(MAX_FILE_SIZE / 1000000);
                 Serial.println("MB)");
                 
-                feedWatchdog();  // Feed before creating new file
+                serviceControl();
                 
                 // Get next available log filename
                 getNewLogFileName();
@@ -202,9 +223,10 @@ void writeBufferToFile() {
                 if (newFile) {
                     printCsvHeader(newFile);
                     newFile.close();
-                    feedWatchdog();  // Feed after creating new file
+                    serviceControl();
                     Serial.print("FILE ROTATION: Created new log file: ");
                     Serial.println(logFileName);
+                    logEvent(PSTR("Log file full, now writing %s"), logFileName);
                 } else {
                     Serial.println("FILE ROTATION: ERROR - Could not create new file!");
                     writeInProgress = false;
@@ -240,8 +262,7 @@ void writeBufferToFile() {
         Serial.println(logFileName);
     }
     
-    // Feed watchdog after successfully opening file
-    feedWatchdog();
+    serviceControl();
 
     // Determine how many readings to write
     int readingsToWrite = bufferFull ? BUFFER_SIZE : bufferIndex;
@@ -272,9 +293,9 @@ void writeBufferToFile() {
             return;
         }
         
-        // Feed watchdog EVERY 5 writes (more frequent than before)
-        if (i % 5 == 0) {
-            feedWatchdog();
+        // Every 10 rows: sample, safety checks, PID (and the watchdog)
+        if (i % 10 == 9) {
+            serviceControl();
         }
         
         dataFile.print(readings[i].timestamp);
@@ -337,8 +358,7 @@ void writeBufferToFile() {
         batchCount++;
     }
     
-    // Feed watchdog before closing file
-    feedWatchdog();
+    serviceControl();
     
     // Close with timeout tracking
     unsigned long closeStart = millis();
@@ -351,8 +371,7 @@ void writeBufferToFile() {
         Serial.println("ms (slow SD card?)");
     }
     
-    feedWatchdog();
-    Serial.println("[WATCHDOG] Fed after file write completion");
+    serviceControl();
     
     // Mark write as complete
     writeInProgress = false;
@@ -406,28 +425,45 @@ void initializeDataFile() {
   }
 }
 
-void clearDataFile() {
-  if (initializeSDCard()) {
+// Deletes every data*.log file except the one being written. The names are
+// collected first (removing entries while iterating the directory can skip
+// files), and control keeps running between deletes. Returns the number of
+// files deleted; *failed (optional) gets the number that could not be.
+int deleteAllLogs(int* failed) {
+  int removed = 0, errors = 0;
+  if (!initializeSDCard()) { if (failed) *failed = 0; return -1; }
+  const int MAX_BATCH = 32;          // Names per pass (24 bytes each on the stack)
+  char names[MAX_BATCH][24];
+  for (int pass = 0; pass < 20; pass++) {
+    int n = 0;
+    bool more = false;
     File root = SD.open("/");
-    while (true) {
-      File entry =  root.openNextFile();
-      if (! entry) {
-        break;
-      }
-      if (strstr(entry.name(), "data") != NULL && strstr(entry.name(), ".log") != NULL) {
-        SD.remove(entry.name());
-        Serial.print("Removed: ");
-        Serial.println(entry.name());
+    while (root) {
+      File entry = root.openNextFile();
+      if (!entry) break;
+      const char* name = entry.name();
+      if (!entry.isDirectory() && isSafeLogName(name) && strcmp(name, logFileName) != 0) {
+        if (n < MAX_BATCH) { strncpy(names[n], name, sizeof(names[n]) - 1); names[n][sizeof(names[n]) - 1] = '\0'; n++; }
+        else more = true;
       }
       entry.close();
+      serviceControl();
     }
-    root.close();
+    if (root) root.close();
+    for (int i = 0; i < n; i++) {
+      if (SD.remove(names[i])) {
+        removed++;
+        Serial.print("Removed: ");
+        Serial.println(names[i]);
+      } else {
+        errors++;
+      }
+      serviceControl();
+    }
+    if (!more || n == 0) break;
   }
-  initializeDataFile();
-  bufferIndex = 0;
-  bufferFull = false;
-  totalReadings = 0;
-  Serial.println("Data cleared successfully - fresh CSV will contain only new sensor readings");
+  if (failed) *failed = errors;
+  return removed;
 }
 
 void flushDataBuffer() {

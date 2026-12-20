@@ -25,12 +25,15 @@ void setupWebServer();
 void setupWebSocket();
 void sendWebUpdate();
 void webSocketEvent(uint8_t num, WStype_t type, uint8_t * payload, size_t length);
-void sendTemplatedPage(const char* filename);
+void servePageFile(const char* path);   // LittleFS page (path.gz if present), without stalling control
 
 // HTTP handler functions
 void handleRoot();
 void handleDataDownload();
-void handleClearData();
+void handleDeleteAllLogs();
+void handleState();
+void handleEvents();
+void handleEmergencyStop();
 void handleStatus();
 bool beginDataLogging();  // Start SD logging with current settings; false if no log file
 void handleStartLogging();

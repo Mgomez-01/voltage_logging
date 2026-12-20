@@ -3,100 +3,65 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PID Tuning</title>
+<title>PID tuning</title>
+<link rel="stylesheet" href="common.css">
 <style>
-  :root { --bg:#f4f6f8; --card:#fff; --text:#1d2329; --muted:#5f6b76; --line:#d8dee4;
-          --pid:#c0392b; --aux:#e67e22; --duty:#2471a3; --model:#1e8449; --accent:#2471a3; }
-  * { box-sizing: border-box; }
-  body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--text); }
-  header { background:#22313f; color:#fff; padding:12px 16px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
-  header h1 { font-size:20px; margin:0; }
-  header a { color:#cfe3f5; }
-  main { max-width:1100px; margin:0 auto; padding:16px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px 16px; margin-bottom:14px; }
-  .card h2 { font-size:17px; margin:0 0 8px; }
-  .row { display:flex; flex-wrap:wrap; gap:10px 16px; align-items:flex-end; }
-  label { font-size:13px; color:var(--muted); display:flex; flex-direction:column; gap:3px; }
-  input { font-size:15px; padding:6px 8px; border:1px solid var(--line); border-radius:5px; width:100px; }
-  input.wide { width:150px; }
-  button { font-size:15px; padding:8px 14px; border:0; border-radius:5px; background:var(--accent); color:#fff; cursor:pointer; }
-  button.stop { background:#c0392b; }
-  button.secondary { background:#5f6b76; }
-  button:disabled { opacity:.45; cursor:not-allowed; }
-  .status { display:grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap:8px; }
-  .stat { background:var(--bg); border-radius:6px; padding:8px 10px; }
-  .stat .k { font-size:12px; color:var(--muted); }
-  .stat .v { font-size:18px; font-weight:600; }
-  #message { margin-top:10px; padding:8px 10px; border-radius:6px; background:#eef4fa; font-size:14px; }
-  #message.bad { background:#fdecea; }
-  #message.good { background:#e9f7ef; }
-  canvas { width:100%; height:340px; display:block; }
-  .legend { font-size:13px; color:var(--muted); display:flex; gap:14px; flex-wrap:wrap; margin-top:6px; }
-  .legend span::before { content:""; display:inline-block; width:14px; height:3px; margin-right:5px; vertical-align:middle; background:currentColor; }
-  .scroll { overflow-x:auto; }
-  table { border-collapse:collapse; width:100%; font-size:14px; }
-  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); }
-  th { color:var(--muted); font-weight:600; font-size:13px; }
-  .note { font-size:13px; color:var(--muted); margin:6px 0 0; line-height:1.45; }
-  .rec { background:#e9f7ef; }
-  @media (max-width:600px) { canvas { height:260px; } input { width:86px; } }
+.card h2{font-size:16px}
+input.wide{width:150px}
+#sGains{font-size:15px}
+.rec{background:var(--okbg)}
 </style>
 </head>
 <body>
-<header>
-  <h1>PID Tuning: <span id="ctlTitle">PID Temp Sensor (sheet)</span></h1>
-  <nav><a href="/">&larr; Back to the logger</a> &nbsp; <a href="/program">Setpoint program</a></nav>
-</header>
-<main>
+<script src="common.js"></script>
+<main class="page">
+<h1 class="page-title">PID tuning: <span id="ctlTitle" data-label="pid"></span></h1>
 
 <div class="card">
   <h2>Status</h2>
   <div class="status">
     <div class="stat"><div class="k">Test</div><div class="v" id="sState">-</div></div>
     <div class="stat"><div class="k">Elapsed</div><div class="v" id="sElapsed">-</div></div>
-    <div class="stat"><div class="k">Sheet (PID sensor)</div><div class="v" id="sPid">-</div></div>
-    <div class="stat"><div class="k">Sample (AUX)</div><div class="v" id="sAux">-</div></div>
-    <div class="stat"><div class="k">Heater power</div><div class="v" id="sDuty">-</div></div>
-    <div class="stat"><div class="k">Sheet trend</div><div class="v" id="sSlope">-</div></div>
-    <div class="stat"><div class="k">Gains in use</div><div class="v" id="sGains" style="font-size:15px">-</div></div>
+    <div class="stat"><div class="k"><span data-label="pid"></span></div><div class="v" id="sPid">-</div></div>
+    <div class="stat"><div class="k"><span data-label="aux"></span></div><div class="v" id="sAux">-</div></div>
+    <div class="stat"><div class="k"><span data-label="duty"></span></div><div class="v" id="sDuty">-</div></div>
+    <div class="stat"><div class="k"><span data-label="pid"></span> trend</div><div class="v" id="sSlope">-</div></div>
+    <div class="stat"><div class="k">Gains in use</div><div class="v" id="sGains">-</div></div>
   </div>
-  <div class="row" style="margin-top:10px">
-    <span style="font-size:14px">Tune the loop that controls on:</span>
-    <label style="flex-direction:row;align-items:center;gap:5px;color:var(--text)"><input type="radio" name="ctl" value="pid" style="width:auto" onchange="setControl(this.value)"> PID Temp Sensor (sheet)</label>
-    <label style="flex-direction:row;align-items:center;gap:5px;color:var(--text)"><input type="radio" name="ctl" value="aux" style="width:auto" onchange="setControl(this.value)"> AUX Temp Sensor (sample)</label>
-    <span class="note" id="sheetLimitNote" style="margin:0"></span>
+  <div class="row mt">
+    <span class="txt">Tune the loop that controls on:</span>
+    <label class="inline"><input type="radio" name="ctl" value="pid" onchange="setControl(this.value)"> <span data-label="pid"></span></label>
+    <label class="inline"><input type="radio" name="ctl" value="aux" onchange="setControl(this.value)"> <span data-label="aux"></span></label>
+    <span class="note flat" id="sheetLimitNote"></span>
   </div>
   <p class="note">Each sensor keeps its own gains. The fit and the setpoint metrics use the selected sensor. The same choice is on the main page.</p>
   <div id="message">Connecting...</div>
-  <div class="row" style="margin-top:10px">
+  <div class="row mt">
     <button class="stop" id="stopBtn" onclick="stopTest()">Stop test (heater off)</button>
-    <button class="secondary" onclick="downloadCsv()">Download test data (CSV)</button>
+    <button class="sec" onclick="downloadCsv()">Download test data (CSV)</button>
   </div>
 </div>
 
 <div class="card">
   <h2>Live plot</h2>
   <canvas id="plot"></canvas>
-  <div class="legend">
-    <span style="color:var(--pid)">Sheet (PID sensor)</span>
-    <span style="color:var(--aux)">Sample (AUX)</span>
-    <span style="color:var(--duty)">Heater power (right axis)</span>
-    <span style="color:var(--model)">Fitted model / setpoint</span>
+  <div class="legend" data-legend="pid aux duty">
+    <span class="c-model">Fitted model / setpoint</span>
   </div>
 </div>
 
 <div class="card">
   <h2>1. Power step test (PID off)</h2>
   <p class="note">Set up the whole fixture as for a measurement. The heater holds the first power until the selected sensor settles
-    (at least 2 min, flatter than 0.15 &deg;C/min), then steps to the second power and records the response until it settles again.
-    The heater then turns off. Pick powers around your working range: from the 2026-10-26 run, about 25&ndash;35&nbsp;% holds the
-    sheet near 85&ndash;100&nbsp;&deg;C and the sample near 60&ndash;70&nbsp;&deg;C. The sample responds much more slowly than the sheet,
-    so allow 15&ndash;20 min per phase when tuning on AUX. The test stops if the sheet passes <span id="maxTemp">120</span>&nbsp;&deg;C,
-    or after 55 min.</p>
+    (at least <span id="lMinPhase">-</span> min, flatter than <span id="lSlope">-</span> &deg;C/min), then steps to the second power and records the response until it settles again.
+    The heater then turns off. Pick powers around your working range (on the original fixture about 25&ndash;35&nbsp;% held the
+    sheet near 85&ndash;100&nbsp;&deg;C and the sample near 60&ndash;70&nbsp;&deg;C). The sample responds much more slowly than the sheet,
+    so allow 15&ndash;20 min per phase when tuning on Sample. The test stops if the sheet passes <span id="maxTemp">-</span>&nbsp;&deg;C,
+    or after <span id="lTestMax">-</span> min. Powers up to <span id="lMaxPower">-</span>&nbsp;%.</p>
   <div class="row">
-    <label>Start power (%)<input id="p1" type="number" value="25" min="0" max="80" step="1"></label>
-    <label>Step to (%)<input id="p2" type="number" value="35" min="0" max="80" step="1"></label>
-    <label>Max minutes per phase<input id="pmax" type="number" value="8" min="3" max="20" step="1"></label>
+    <label>Start power (%)<input id="p1" type="number" value="25" min="0" step="1"></label>
+    <label>Step to (%)<input id="p2" type="number" value="35" min="0" step="1"></label>
+    <label>Max minutes per phase<input id="pmax" type="number" value="8" step="1"></label>
     <button id="stepBtn" onclick="startStep()">Start power step test</button>
   </div>
 </div>
@@ -108,29 +73,31 @@
 
 <div class="card">
   <h2>3. Setpoint test (PID on)</h2>
-  <p class="note">Runs the PID with these gains through up to 4 setpoints (comma separated), holding each, then turns the heater off.
+  <p class="note">Runs the PID with these gains through up to <span id="lSpCount">-</span> setpoints (<span id="lSpMin">-</span>&ndash;<span id="lSpMax">-</span>&nbsp;&deg;C, comma separated), holding each
+    (<span id="lHoldMin">-</span>&ndash;<span id="lHoldMax">-</span> min, at most <span id="lHoldTotal">-</span> min in all), then turns the heater off.
     Overshoot, settling time (to &plusmn;0.5 &deg;C) and remaining error are measured for each step.</p>
   <div class="row">
-    <label>Setpoints (&deg;C)<input id="sps" class="wide" type="text" value="80,90,95"></label>
-    <label>Hold (min)<input id="hold" type="number" value="5" min="1" max="15" step="1"></label>
-    <label>Kp<input id="kp" type="number" step="0.01"></label>
-    <label>Ki<input id="ki" type="number" step="0.001"></label>
-    <label>Kd<input id="kd" type="number" step="0.01"></label>
+    <label>Setpoints (&deg;C)<input id="sps" class="wide" type="text" value="80,90,95" oninput="showSetpointCheck()"></label>
+    <label>Hold (min)<input id="hold" type="number" value="5" step="1" oninput="showSetpointCheck()"></label>
+    <label>Kp<input id="kp" type="number" step="0.001"></label>
+    <label>Ki<input id="ki" type="number" step="0.0001"></label>
+    <label>Kd<input id="kd" type="number" step="0.001"></label>
     <button id="spBtn" onclick="startSetpoint()">Start setpoint test</button>
   </div>
-  <div id="spBox" style="margin-top:10px"></div>
-  <div class="row" style="margin-top:10px">
-    <button class="secondary" onclick="applyGains()">Apply these gains now</button>
-    <button class="secondary" onclick="saveGains()">Apply and save as boot defaults</button>
+  <p class="note" id="spCheck" aria-live="polite"></p>
+  <div id="spBox" class="mt"></div>
+  <div class="row mt">
+    <button class="sec" onclick="applyGains()">Apply these gains now</button>
+    <button class="sec" onclick="saveGains()">Apply and save as boot defaults</button>
   </div>
   <p class="note">"Apply" changes the selected sensor's running gains (lost at reboot). "Save" also stores both sensors' gains,
     the control sensor and the sheet limit on the board's flash (<code>/pid.json</code>), loaded at every boot.
-    Uploading the filesystem image again (<code>make filesystem</code> or <code>make deploy</code>) erases them.</p>
+    Updating the board's web pages (filesystem image) erases them: save them again afterwards.</p>
 </div>
 
 </main>
 <script>
-"use strict";
+
 var data = [];          // [t_s, pidC|null, auxC|null, duty%]
 var gen = -1;
 var tuneStatus = null;
@@ -140,20 +107,8 @@ var shownControl = null;
 // Column of the controlled sensor in data rows: [t, pid, aux, duty]
 function ci() { return tuneStatus && tuneStatus.control === 'aux' ? 2 : 1; }
 
-function $(id) { return document.getElementById(id); }
-function fmt(v, d) { return (v === null || v === undefined || isNaN(v)) ? '-' : Number(v).toFixed(d); }
 
-function setMessage(text, kind) {
-  var m = $('message');
-  m.textContent = text;
-  m.className = kind || '';
-}
 
-function call(url) {
-  return fetch(url).then(function (r) {
-    return r.text().then(function (t) { if (!r.ok) throw new Error(t || ('HTTP ' + r.status)); return t; });
-  });
-}
 
 // ---------------------------------------------------------------- polling
 function poll() {
@@ -189,6 +144,15 @@ function showStatus(s) {
   $('sSlope').textContent = s.slope !== undefined ? fmt(s.slope, 2) + ' °C/min' : '-';
   $('sGains').textContent = 'Kp ' + fmt(s.kp, 3) + ' / Ki ' + fmt(s.ki, 4) + ' / Kd ' + fmt(s.kd, 3);
   $('maxTemp').textContent = fmt(s.maxTemp, 0);
+  var lim = s.lim;   // Limits from the board (the only copy)
+  if (lim) {
+    setText('lMinPhase', lim.minPhase); setText('lSlope', lim.settleSlope); setText('lTestMax', lim.testMax);
+    setText('lMaxPower', lim.maxPower); setText('lSpCount', lim.spCount); setText('lSpMin', lim.spMin); setText('lSpMax', lim.spMax);
+    setText('lHoldMin', lim.holdMin); setText('lHoldMax', lim.holdMax); setText('lHoldTotal', lim.holdTotal);
+    setRange('p1', 0, lim.maxPower); setRange('p2', 0, lim.maxPower);
+    setRange('pmax', lim.phaseMin, lim.phaseMax); setRange('hold', lim.holdMin, lim.holdMax);
+    showSetpointCheck();
+  }
   setMessage(s.message + (s.emergency ? ' (EMERGENCY SHUTDOWN ACTIVE: reset from the main page)' : ''),
              s.state === 'aborted' || s.emergency ? 'bad' : (s.state === 'done' ? 'good' : ''));
   $('stopBtn').disabled = !s.running;
@@ -200,7 +164,7 @@ function showStatus(s) {
     shownControl = s.control;
     var aux = s.control === 'aux';
     document.querySelectorAll('input[name="ctl"]').forEach(function (r) { r.checked = (r.value === s.control); });
-    $('ctlTitle').textContent = aux ? 'AUX Temp Sensor (sample)' : 'PID Temp Sensor (sheet)';
+    $('ctlTitle').textContent = sensorName(s.control);
     $('kp').value = Number(s.kp).toFixed(3); $('ki').value = Number(s.ki).toFixed(4); $('kd').value = Number(s.kd).toFixed(3);
     $('sps').value = aux ? '60,65,70' : '80,90,95';
     $('pmax').value = aux ? 18 : 8;
@@ -208,35 +172,55 @@ function showStatus(s) {
     fit = null;
   }
   document.querySelectorAll('input[name="ctl"]').forEach(function (r) { r.disabled = s.running; });
-  $('sheetLimitNote').textContent = s.control === 'aux' ? ('Sheet limit ' + fmt(s.sheetLimit, 0) + ' \u00b0C' + (s.sheetLimited ? ' (reached: power held back)' : '')) : '';
+  $('sheetLimitNote').textContent = s.control === 'aux' ? (LABELS.pid + ' limit ' + fmt(s.sheetLimit, 0) + ' \u00b0C' + (s.sheetLimited ? ' (reached: power held back)' : '')) : '';
 }
 
 // ---------------------------------------------------------------- actions
 function setControl(sensor) {
   fetch('/pid/sensor?s=' + sensor).then(function (r) { return r.json(); })
     .then(function () { shownControl = null; })
-    .catch(function (e) { alert('Error: ' + e.message); });
+    .catch(function (e) { toast(e.message, true); });
 }
 function startStep() {
   var q = '/tune/step?p1=' + $('p1').value + '&p2=' + $('p2').value + '&max=' + $('pmax').value;
-  call(q).then(function (t) { setMessage(t); fit = null; }).catch(function (e) { alert(e.message); });
+  api(q).then(function (t) { setMessage(t); fit = null; }).catch(function (e) { toast(e.message, true); });
+}
+// The setpoints typed, checked against the board's limits (lim from /tune/status).
+// Returns an error message, or '' when the board would accept them.
+function checkSetpoints() {
+  var items = $('sps').value.split(',').map(function (x) { return x.trim(); }).filter(function (x) { return x; });
+  var hold = +$('hold').value, L = (tuneStatus && tuneStatus.lim) || null;
+  if (!items.length) return 'Enter at least one setpoint';
+  for (var i = 0; i < items.length; i++) if (isNaN(+items[i])) return 'Setpoint ' + (i + 1) + ' is not a number: ' + items[i];
+  if (!L) return '';
+  if (items.length > L.spCount) return items.length + ' setpoints entered: at most ' + L.spCount + ' per test';
+  for (i = 0; i < items.length; i++) if (+items[i] < L.spMin || +items[i] > L.spMax) return 'Setpoint ' + (i + 1) + ' (' + items[i] + ') is outside ' + L.spMin + '-' + L.spMax + ' °C';
+  if (items.length * hold > L.holdTotal) return items.length + ' setpoints x ' + hold + ' min = ' + items.length * hold + ' min: at most ' + L.holdTotal + ' min in all';
+  return '';
+}
+function showSetpointCheck() {
+  var e = checkSetpoints(), n = $('sps').value.split(',').filter(function (x) { return x.trim(); }).length;
+  $('spCheck').textContent = e || (n + ' setpoint' + (n === 1 ? '' : 's') + ', ' + n * (+$('hold').value) + ' min in all');
+  $('spCheck').className = e ? 'note warn' : 'note';
 }
 function startSetpoint() {
+  var e = checkSetpoints();
+  if (e) { toast(e, true); showSetpointCheck(); return; }
   var q = '/tune/setpoint?sp=' + encodeURIComponent($('sps').value) + '&hold=' + $('hold').value +
           '&kp=' + $('kp').value + '&ki=' + $('ki').value + '&kd=' + $('kd').value;
-  call(q).then(function (t) { setMessage(t); }).catch(function (e) { alert(e.message); });
+  api(q).then(function (t) { setMessage(t); }).catch(function (e) { toast(e.message, true); });
 }
 function stopTest() {
-  call('/tune/stop').then(function (t) { setMessage(t, 'bad'); }).catch(function (e) { alert(e.message); });
+  api('/tune/stop').then(function (t) { setMessage(t, 'bad'); }).catch(function (e) { toast(e.message, true); });
 }
 function applyGains() {
-  return call('/pid/params?kp=' + $('kp').value + '&ki=' + $('ki').value + '&kd=' + $('kd').value)
+  return api('/pid/params?kp=' + $('kp').value + '&ki=' + $('ki').value + '&kd=' + $('kd').value)
     .then(function (t) { setMessage('Gains applied: Kp ' + $('kp').value + ', Ki ' + $('ki').value + ', Kd ' + $('kd').value, 'good'); })
-    .catch(function (e) { alert(e.message); throw e; });
+    .catch(function (e) { toast(e.message, true); throw e; });
 }
 function saveGains() {
-  applyGains().then(function () { return call('/pid/save'); })
-    .then(function (t) { setMessage(t, 'good'); }).catch(function (e) { alert(e.message); });
+  applyGains().then(function () { return api('/pid/save'); })
+    .then(function (t) { setMessage(t, 'good'); }).catch(function (e) { toast(e.message, true); });
 }
 function useGains(kp, ki, kd) {
   $('kp').value = kp.toFixed(3); $('ki').value = ki.toFixed(4); $('kd').value = kd.toFixed(3);
@@ -314,12 +298,12 @@ function showFit() {
   var html = '<div class="scroll"><table><tr><th>Delay (dead time)</th><th>Time constant</th><th>Gain</th><th>Temperature change</th><th>Fit error (RMS)</th></tr>' +
     '<tr><td>' + fmt(fit.theta, 1) + ' s</td><td>' + fmt(fit.tau, 1) + ' s</td><td>' + fmt(fit.K, 3) + ' &deg;C per %</td><td>' +
     fmt(fit.D, 2) + ' &deg;C for ' + fmt(fit.du, 1) + ' %</td><td>' + fmt(fit.rms, 2) + ' &deg;C</td></tr></table></div>';
-  if (warn.length) html += '<p class="note" style="color:#c0392b">Note: ' + warn.join('; ') + '.</p>';
-  html += '<div class="scroll"><table style="margin-top:10px"><tr><th>Option</th><th>Kp</th><th>Ki</th><th>Kd</th><th>Closed-loop time constant</th><th></th></tr>';
+  if (warn.length) html += '<p class="note warn">Note: ' + warn.join('; ') + '.</p>';
+  html += '<div class="scroll mt"><table><tr><th>Option</th><th>Kp</th><th>Ki</th><th>Kd</th><th>Closed-loop time constant</th><th></th></tr>';
   options.forEach(function (o) {
     var g = o[1];
     html += '<tr' + (o[2] ? ' class="rec"' : '') + '><td>' + o[0] + '</td><td>' + fmt(g.kp, 3) + '</td><td>' + fmt(g.ki, 4) +
-      '</td><td>0</td><td>' + fmt(g.tc, 0) + ' s</td><td><button class="secondary" onclick="useGains(' + g.kp + ',' + g.ki + ',0)">Use</button></td></tr>';
+      '</td><td>0</td><td>' + fmt(g.tc, 0) + ' s</td><td><button class="sec" onclick="useGains(' + g.kp + ',' + g.ki + ',0)">Use</button></td></tr>';
   });
   html += '</table></div><p class="note">PI control (Kd = 0): with a short delay compared with the time constant, derivative adds little and amplifies ADC noise. ' +
     '"Use" copies the gains into the setpoint test below. Check them there with steps across your working range before saving.</p>';
@@ -369,10 +353,9 @@ function redraw() {
   var g = c.getContext('2d');
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.clearRect(0, 0, w, h);
-  var css = getComputedStyle(document.documentElement);
-  var col = function (n) { return css.getPropertyValue(n).trim(); };
+  var col = cssVar;
   var L = 48, R = 44, T = 10, B = 28, pw = w - L - R, ph = h - T - B;
-  g.font = '12px system-ui, sans-serif';
+  g.font = cssVar('--plot-font');
   if (!data.length) { g.fillStyle = col('--muted'); g.fillText('No test data yet', L + 10, T + 20); return; }
 
   var tMax = Math.max(60, data[data.length - 1][0]);
@@ -444,13 +427,10 @@ function line(g, rows, idx, X, Y, color, dash) {
   g.stroke(); g.setLineDash([]); g.lineWidth = 1;
 }
 
-function niceStep(raw) {
-  var p = Math.pow(10, Math.floor(Math.log10(Math.max(raw, 1e-6)))), m = raw / p;
-  return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p;
-}
 
 window.addEventListener('resize', redraw);
-poll();
+startShell(5000);
+if (!PREVIEW) poll();
 </script>
 </body>
 </html>

@@ -52,6 +52,9 @@ const float MAX_SHEET_LIMIT = 125.0;   // MAX_SAFE_TEMPERATURE - 5
 bool sheetLimited = false;             // Last PID update was held back by the sheet limit
 char pidFaultMessage[64] = "";         // Why the PID last stopped itself (empty = no fault)
 float pidOutput = 0.0;
+float pidPTerm = 0.0;   // Last update's P, I and D terms (% of output), for the web page
+float pidITerm = 0.0;
+float pidDTerm = 0.0;
 float pidError = 0.0;
 float pidLastError = 0.0;
 float pidIntegral = 0.0;
@@ -62,7 +65,7 @@ unsigned long lastPIDUpdate = 0;
 // Debug configuration for this file only (the DEBUG_* defines in main.cpp
 // do not reach other .cpp files)
 #define DEBUG_HEATER 1
-#define DEBUG_PID 1
+#define DEBUG_PID 0   // ~10 lines/s while the PID runs: enable only when debugging the PID
 
 void initializeHeaterPWM() {
   Serial.print("Initializing heater PWM control... ");
@@ -83,7 +86,7 @@ void initializeHeaterPWM() {
   Serial.print(PWM_FREQUENCY);
   Serial.print(" Hz, Range: 0-");
   Serial.println(PWM_RANGE);
-  Serial.println("PWM control via MOSFET (AOD4144) for smooth heater power regulation");
+  Serial.println("PWM control via MOSFET (IPD031N03L) for smooth heater power regulation");
 }
 
 void setHeaterPower(float dutyCyclePercent) {
@@ -101,6 +104,10 @@ void setHeaterPower(float dutyCyclePercent) {
   bool wasActive = (heaterDutyCycle > 0);
   bool nowActive = (dutyCyclePercent > 0);
   
+  // Start of continuous heating, for the MAX_HEATER_TIME limit. Must not be
+  // inside the debug block below: the limit has to work with debug output off.
+  if (!wasActive && nowActive) heaterStartTime = millis();
+
   heaterDutyCycle = dutyCyclePercent;
   
   #if DEBUG_HEATER
@@ -111,7 +118,6 @@ void setHeaterPower(float dutyCyclePercent) {
     Serial.print("% (PWM value: ");
     Serial.print(pwmValue);
     Serial.println(")");
-    heaterStartTime = millis();
   } else if (wasActive && !nowActive) {
     Serial.print("HEATER: PWM disabled (was active for ");
     Serial.print((millis() - heaterStartTime) / 1000);
@@ -203,11 +209,12 @@ void checkHeaterSafety() {
   
   // Execute emergency shutdown if triggered
   if (emergencyShutdown) {
+    bool wasOn = heaterDutyCycle > 0 || pidEnabled || heaterEnabled;
     analogWrite(HEATER_PWM_PIN, 0);  // Turn off PWM
     heaterDutyCycle = 0.0;
     heaterEnabled = false;
     pidEnabled = false;
-    Serial.println("SAFETY: All heater control disabled");
+    if (wasOn) Serial.println("SAFETY: All heater control disabled");
   }
 }
 
@@ -255,6 +262,7 @@ void resetPIDState() {
   pidLastError = 0;
   pidLastInput = NAN;
   pidError = 0;
+  pidPTerm = pidITerm = pidDTerm = 0;
 }
 
 // PID input averaging. readSensors() adds every sample cycle (~every 6 ms);
@@ -404,6 +412,7 @@ void updatePIDController() {
   float integral = pidKi * pidIntegral;
   
   // Compute PID output (0-100%)
+  pidPTerm = proportional; pidITerm = integral; pidDTerm = derivative;
   pidOutput = proportional + integral + derivative;
   
   // Clamp output to 0-100 % (and the sheet limit when controlling on AUX)

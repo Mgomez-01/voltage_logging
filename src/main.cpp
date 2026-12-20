@@ -16,6 +16,10 @@
 #include "tuning.h"
 #include "program.h"
 #include "status_led.h"
+#include "device_config.h"
+#include "event_log.h"
+#include "control_service.h"
+#include "plot_stream.h"
 
 // Debug configuration for main.cpp only. Each .cpp file is compiled separately,
 // so these do not affect heater_controller.cpp or web_interface.cpp, which set
@@ -50,8 +54,11 @@ unsigned long lastDebugPrint = 0;
 // is set by the SD card instead: raw rows are ~110 bytes, so 167 rows/s is
 // ~66 MB/h (6 h: ~400 MB, in 50 MB files). Turn averaging on for long runs.
 const unsigned long SAMPLE_INTERVAL = 6;
-const unsigned long WEB_UPDATE_INTERVAL = 500; // Update web every 500ms (reduced from 100ms to save memory)
-const unsigned long DEBUG_INTERVAL = 1000; // Debug print every 1 second
+const unsigned long WEB_UPDATE_INTERVAL = 500; // WebSocket update every 500 ms, logging or not
+// Debug summary every 10 s. It is ~1.8 KB of text, and Serial.print() blocks
+// once the 128-byte UART FIFO is full: at 115200 baud that is ~150 ms of a
+// stalled loop per summary.
+const unsigned long DEBUG_INTERVAL = 10000;
 
 // Data collection control
 bool dataLoggingEnabled = false;  // Start with logging PAUSED
@@ -78,7 +85,7 @@ void setup() {
 
   Serial.println();
   Serial.println("===============================================");
-  Serial.println(F("ESP8266 Temperature Logger (PID + AUX Temp Sensors)"));
+  Serial.println(F(DEVICE_NAME " - firmware " FW_VERSION " (built " FW_BUILD_DATE ")"));
   Serial.println(F("PCB version - MCP3208 12-bit ADC"));
   // Repeated here: the first LED printout comes before the start-up delay,
   // before most serial monitors have reconnected after the reset
@@ -129,6 +136,7 @@ void setup() {
   // Status LED: green = ready for connections (flashing red if the access point failed)
   setStatusLedStage(wifiOk ? LED_STAGE_READY : LED_STAGE_FAILED);
 
+  logEvent(PSTR("Device started (firmware %s)"), FW_VERSION);
   Serial.println("===============================================");
   Serial.println("SETUP COMPLETE - READY FOR CONNECTIONS");
   Serial.println("===============================================");
@@ -144,7 +152,7 @@ void setup() {
   Serial.println(F("   MCP3208 CH1: PID Temp Sensor, CH2: AUX Temp Sensor"));
   Serial.println("  PWM HEATER CONTROL READY");
   Serial.println("   PWM pin: GPIO16 (D0) - 32 Hz");
-  Serial.println("   MOSFET: AOD4144 N-channel");
+  Serial.println("   MOSFET: IPD031N03L N-channel (Q1)");
   Serial.println("   PID control with smooth 0-100% power regulation");
   Serial.print(F("   Safety timeout: ")); Serial.print(MAX_HEATER_TIME / 60000UL); Serial.println(F(" min continuous heating"));
   Serial.println("     HARDWARE SAFETY SYSTEM ACTIVE");
@@ -154,13 +162,59 @@ void setup() {
   Serial.println();
 }
 
+// ---------------------------------------------------------------------------
+// Control service (control_service.h)
+// ---------------------------------------------------------------------------
+static bool serviceBusy = false;
+unsigned long rowsNotLogged = 0;   // Rows skipped while sampling from inside a long operation
+
+bool inControlService() { return serviceBusy; }
+
+void serviceControl() {
+  if (serviceBusy) return;
+  serviceBusy = true;
+  feedWatchdog();
+  unsigned long now = millis();
+  if (now - lastSample >= SAMPLE_INTERVAL) {
+    lastSample = now;
+    readSensors();              // Sees serviceBusy: updates the live values, logs nothing
+  }
+  checkSafetyTimeout();         // Over-temperature, sensor fault, 6 h limit (heater off on any)
+  if (!emergencyShutdown && pidEnabled && now - lastPIDUpdate >= PID_INTERVAL) {
+    updatePIDController();
+    lastPIDUpdate = now;
+  }
+  restoreAfterStallCut();
+  serviceBusy = false;
+  yield();                      // WiFi stack and the safety Tickers
+}
+
+void serviceControlAndLogging() {
+  if (!serviceBusy && millis() - lastSample >= SAMPLE_INTERVAL) {
+    lastSample = millis();
+    readSensors();   // Logs the row; a full buffer is written (servicing control itself)
+  }
+  serviceControl();
+}
+
 void loop() {
   feedWatchdog(); // Feed at the start of every loop
   statusLedLoop(); // Also runs during an emergency shutdown (flashing)
+  noteEmergencyState();   // Event + time/temperature for the page's banner, once per shutdown
 
   if (emergencyShutdown) {
     stopTuning("emergency shutdown");  // No-op unless a tuning test is running
     stopProgram("emergency shutdown"); // No-op unless a setpoint program is running
+    // Keep sampling (logging is off): the page shows the sheet cooling, and
+    // the reset check uses a current reading
+    if (millis() - lastSample >= SAMPLE_INTERVAL) {
+      lastSample = millis();
+      readSensors();
+    }
+    if (millis() - lastWebUpdate >= WEB_UPDATE_INTERVAL) {
+      sendWebUpdate();
+      lastWebUpdate = millis();
+    }
     emergencyShutdownSystem();
     return;
   }
@@ -197,11 +251,11 @@ void loop() {
     lastSample = millis();
     readSensors();
   }
-  if (dataLoggingEnabled) {
-    if (millis() - lastWebUpdate >= WEB_UPDATE_INTERVAL) {
-      sendWebUpdate();
-      lastWebUpdate = millis();
-    }
+  restoreAfterStallCut();   // Heater output back on if the safety timer cut it during a stall
+  // Live readings for the page, logging or not
+  if (millis() - lastWebUpdate >= WEB_UPDATE_INTERVAL) {
+    sendWebUpdate();
+    lastWebUpdate = millis();
   }
   
   if (millis() - lastDebugPrint >= DEBUG_INTERVAL) {
@@ -235,8 +289,13 @@ void readSensors() {
   else averageSupplyVoltage += 0.02f * (supplyVoltage - averageSupplyVoltage);
   liveSampleTime = now ? now : 1;   // 0 means "no sample yet"
   addControlSample(pidAdc, auxAdc); // PID input: mean of the cycles since its last update
+  addDisplaySample(pidAdc, auxAdc, supplyAdc);  // Page readout: mean over each web update
+  addPlotCycle(now, pidAdc, auxAdc, pidTemp, liveAuxTemperature);  // Page plot: every row (plot_stream.h)
 
   if (!dataLoggingEnabled) return;
+  // Called from serviceControl() inside a long operation (often an SD card
+  // write or read): don't touch the log buffer from there
+  if (serviceBusy) { rowsNotLogged++; return; }
 
   SensorReading cycle;
   cycle.timestamp = now;
@@ -300,6 +359,8 @@ void printDebugStats() {
     Serial.print("WiFi Status: AP Mode - Connected stations: "); Serial.println(WiFi.softAPgetStationNum());
     Serial.print("WebSocket clients: "); Serial.println(webSocket.connectedClients());
     Serial.print("Total logged rows: "); Serial.println(totalReadings);
+    Serial.print("Rows not logged (sampled inside long operations): "); Serial.println(rowsNotLogged);
+    Serial.print("Stalled-loop heater cuts: "); Serial.println(stallCutCount);
     Serial.print("Averaging: ");
     if (averagingEnabled) { Serial.print("ON, "); Serial.print(averageSamples); Serial.println(" sample cycles per row"); }
     else { Serial.println("OFF (raw rows)"); }

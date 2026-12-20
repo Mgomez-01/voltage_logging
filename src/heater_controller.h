@@ -28,6 +28,7 @@ extern float pidKp;  // Proportional gain
 extern float pidKi;  // Integral gain
 extern float pidKd;  // Derivative gain
 extern float pidOutput;
+extern float pidPTerm, pidITerm, pidDTerm;  // Last update's terms (% of output)
 extern float pidError;
 extern float pidLastError;
 extern float pidIntegral;

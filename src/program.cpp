@@ -122,10 +122,7 @@ void programLoop() {
 static void sendText(int code, const String& msg) { server.send(code, "text/plain", msg); }
 
 static void handleProgramPage() {
-  File f = LittleFS.open("/program.html", "r");
-  if (!f) { sendText(500, F("program.html not found: upload the filesystem image (make filesystem / pio run -t uploadfs)")); return; }
-  server.streamFile(f, "text/html");
-  f.close();
+  servePageFile("/program.html");
 }
 
 // The program as JSON: {"listId":..,"hold":..,"end":"off|hold","stopLog":true,
@@ -181,7 +178,7 @@ static int parseStepList(const String& list, float defaultHold, bool store, floa
         return -1;
       }
       if (hold < PROGRAM_MIN_HOLD_MIN || hold > PROGRAM_MAX_HOLD_MIN) {
-        err = String(F("Step ")) + String(n + 1) + ": hold must be 0.5-360 minutes";
+        err = String(F("Step ")) + String(n + 1) + ": hold must be " + String(PROGRAM_MIN_HOLD_MIN, 1) + "-" + String(PROGRAM_MAX_HOLD_MIN, 0) + " minutes";
         return -1;
       }
       uint16_t holdS = (uint16_t)lroundf(hold * 60.0f);
@@ -206,7 +203,7 @@ static void handleProgramStart() {
 
   float defaultHold = server.hasArg("hold") ? server.arg("hold").toFloat() : 10;
   if (defaultHold < PROGRAM_MIN_HOLD_MIN || defaultHold > PROGRAM_MAX_HOLD_MIN) {
-    sendText(400, F("Default hold must be 0.5-360 minutes"));
+    sendText(400, String(F("Default hold must be ")) + String(PROGRAM_MIN_HOLD_MIN, 1) + "-" + String(PROGRAM_MAX_HOLD_MIN, 0) + " minutes");
     return;
   }
 
@@ -328,6 +325,11 @@ static void handleProgramStatus() {
   doc["averaging"] = averagingEnabled;
   doc["averageSamples"] = averageSamples;
   doc["maxHeaterMinutes"] = MAX_HEATER_TIME / 60000UL;
+  // Limits the page shows and checks against (the firmware is the only copy)
+  JsonObject lim = doc["lim"].to<JsonObject>();
+  lim["minTemp"] = PROGRAM_MIN_TEMP; lim["maxTemp"] = PROGRAM_MAX_TEMP;
+  lim["minHold"] = PROGRAM_MIN_HOLD_MIN; lim["maxHold"] = PROGRAM_MAX_HOLD_MIN;
+  lim["maxSteps"] = PROGRAM_MAX_STEPS;
   doc["heaterRuntime"] = heaterDutyCycle > 0 ? (now - heaterStartTime) / 1000 : 0;
   doc["emergency"] = (bool)emergencyShutdown;
   doc["tuning"] = tuningActive();

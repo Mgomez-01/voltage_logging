@@ -3,101 +3,63 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Setpoint Program</title>
+<title>Setpoint program</title>
+<link rel="stylesheet" href="common.css">
 <style>
-  :root { --bg:#f4f6f8; --card:#fff; --text:#1d2329; --muted:#5f6b76; --line:#d8dee4;
-          --pid:#c0392b; --aux:#e67e22; --duty:#2471a3; --sp:#1e8449; --accent:#2471a3; --cur:#fff6d6; --done:#eef7f0; }
-  * { box-sizing: border-box; }
-  body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--text); }
-  header { background:#22313f; color:#fff; padding:12px 16px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
-  header h1 { font-size:20px; margin:0; }
-  header nav a { color:#cfe3f5; margin-left:14px; }
-  main { max-width:1100px; margin:0 auto; padding:16px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px 16px; margin-bottom:14px; }
-  .card h2 { font-size:17px; margin:0 0 8px; }
-  .row { display:flex; flex-wrap:wrap; gap:10px 16px; align-items:flex-end; }
-  label { font-size:13px; color:var(--muted); display:flex; flex-direction:column; gap:3px; }
-  label.inline { flex-direction:row; align-items:center; gap:6px; color:var(--text); font-size:14px; }
-  input, select, textarea { font-size:15px; padding:6px 8px; border:1px solid var(--line); border-radius:5px; font-family:inherit; }
-  input[type=number] { width:90px; }
-  input[type=checkbox] { width:auto; }
-  textarea { width:100%; min-height:180px; font-family:ui-monospace, Menlo, Consolas, monospace; font-size:14px; }
-  button { font-size:15px; padding:8px 14px; border:0; border-radius:5px; background:var(--accent); color:#fff; cursor:pointer; }
-  button.go { background:#1e8449; }
-  button.stop { background:#c0392b; }
-  button.secondary { background:#5f6b76; }
-  button:disabled { opacity:.45; cursor:not-allowed; }
-  .status { display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:8px; }
-  .stat { background:var(--bg); border-radius:6px; padding:8px 10px; }
-  .stat .k { font-size:12px; color:var(--muted); }
-  .stat .v { font-size:18px; font-weight:600; }
-  #message { margin-top:10px; padding:8px 10px; border-radius:6px; background:#eef4fa; font-size:14px; }
-  #message.bad { background:#fdecea; } #message.good { background:#e9f7ef; }
-  .bar { height:8px; background:var(--line); border-radius:4px; overflow:hidden; margin-top:6px; }
-  .bar > div { height:100%; background:var(--accent); width:0; }
-  canvas { width:100%; height:340px; display:block; }
-  .legend { font-size:13px; color:var(--muted); display:flex; gap:14px; flex-wrap:wrap; margin-top:6px; }
-  .legend span::before { content:""; display:inline-block; width:14px; height:3px; margin-right:5px; vertical-align:middle; background:currentColor; }
-  .grid2 { display:grid; grid-template-columns: 1fr 1fr; gap:16px; }
-  .grid2 > * { min-width:0; }
-  .scroll { overflow-x:auto; max-height:420px; overflow-y:auto; }
-  table { border-collapse:collapse; width:100%; font-size:14px; }
-  th, td { text-align:left; padding:5px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
-  th { color:var(--muted); font-weight:600; font-size:13px; position:sticky; top:0; background:var(--card); }
-  tr.cur td { background:var(--cur); font-weight:600; }
-  tr.done td { background:var(--done); color:var(--muted); }
-  .note { font-size:13px; color:var(--muted); margin:6px 0 0; line-height:1.45; }
-  .warn { color:#c0392b; }
-  @media (max-width:760px) { .grid2 { grid-template-columns: 1fr; } canvas { height:260px; } }
+textarea{font:var(--font-mono);font-size:14px;padding:6px 8px;border:1px solid var(--line);border-radius:5px;background:var(--card);color:var(--ink);width:100%;min-height:180px}
+th,td{padding:5px 8px;white-space:nowrap}
+th{position:sticky;top:0;background:var(--card)}
+.bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin-top:6px}
+.bar>div{height:100%;background:var(--accent);width:0}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:var(--gap)}
+.grid2>*{min-width:0}
+.scroll{max-height:420px;overflow-y:auto}
+tr.cur td{background:var(--cur);font-weight:600}
+tr.done td{background:var(--done);color:var(--muted)}
+#gen>summary{font-size:14px;font-weight:600}
+@media(max-width:760px){.grid2{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
-<header>
-  <h1>Setpoint Program</h1>
-  <nav><a href="/">Logger</a><a href="/tune">PID tuning</a></nav>
-</header>
-<main>
+<script src="common.js"></script>
+<main class="page">
 
 <div class="card">
   <h2>Status</h2>
   <div class="status">
     <div class="stat"><div class="k">Program</div><div class="v" id="sState">-</div></div>
     <div class="stat"><div class="k">Step</div><div class="v" id="sStep">-</div></div>
-    <div class="stat"><div class="k">Setpoint (<span id="sCtlShort">-</span>)</div><div class="v" id="sTarget">-</div></div>
-    <div class="stat"><div class="k">Sheet (PID sensor)</div><div class="v" id="sPid">-</div></div>
-    <div class="stat"><div class="k">Sample (AUX)</div><div class="v" id="sAux">-</div></div>
-    <div class="stat"><div class="k">Heater power</div><div class="v" id="sDuty">-</div></div>
+    <div class="stat"><div class="k"><span data-label="sp"></span> (<span id="sCtlShort">-</span>)</div><div class="v" id="sTarget">-</div></div>
+    <div class="stat"><div class="k"><span data-label="pid"></span></div><div class="v" id="sPid">-</div></div>
+    <div class="stat"><div class="k"><span data-label="aux"></span></div><div class="v" id="sAux">-</div></div>
+    <div class="stat"><div class="k"><span data-label="duty"></span></div><div class="v" id="sDuty">-</div></div>
     <div class="stat"><div class="k">Step remaining</div><div class="v" id="sStepLeft">-</div></div>
     <div class="stat"><div class="k">Program remaining</div><div class="v" id="sTotalLeft">-</div><div class="bar"><div id="progressBar"></div></div></div>
   </div>
   <div id="message">Connecting...</div>
   <p class="note" id="settingsLine"></p>
-  <div class="row" style="margin-top:8px">
+  <div class="row mt">
     <button class="stop" id="stopBtn" onclick="stopProgram()">Stop program (heater off)</button>
   </div>
 </div>
 
 <div class="card">
-  <h2>Live plot <span class="note" style="font-weight:normal">(since this page was opened; the full record is in the SD log)</span></h2>
+  <h2>Live plot <span class="note">(since this page was opened; the full record is in the SD log)</span></h2>
   <canvas id="plot"></canvas>
-  <div class="legend">
-    <span style="color:var(--pid)">Sheet (PID sensor)</span>
-    <span style="color:var(--aux)">Sample (AUX)</span>
-    <span style="color:var(--sp)">Setpoint</span>
-    <span style="color:var(--duty)">Heater power (right axis)</span>
-  </div>
+  <div class="legend" data-legend="pid aux sp duty"></div>
 </div>
 
 <div class="grid2">
   <div class="card">
     <h2>Program</h2>
     <p class="note">One step per line: a setpoint in &deg;C, optionally followed by its own hold time in minutes
-      (<code>62.5</code>, <code>62.5 15</code>, <code>62.5, 15</code> or <code>62.5:15</code>). Up to <span id="maxSteps">40</span> steps.
+      (<code>62.5</code>, <code>62.5 15</code>, <code>62.5, 15</code> or <code>62.5:15</code>). Up to <span id="maxSteps">-</span> steps,
+      setpoints <span id="lMinTemp">-</span>&ndash;<span id="lMaxTemp">-</span>&nbsp;&deg;C, holds <span id="lMinHold">-</span>&ndash;<span id="lMaxHold">-</span> min.
       Each step holds for its time from when it starts, without waiting for the temperature to settle.
       Setpoints apply to the selected control sensor (<span id="ctlName">-</span>, set on the <a href="/">main page</a>).</p>
     <textarea id="steps" spellcheck="false" oninput="preview()"></textarea>
-    <div class="row" style="margin-top:8px">
-      <label>Default hold (min)<input id="hold" type="number" value="5" min="0.5" max="360" step="0.5" oninput="preview()"></label>
+    <div class="row mt">
+      <label>Default hold (min)<input id="hold" type="number" value="5" step="0.5" oninput="preview()"></label>
       <label>When the last step ends
         <select id="endAction">
           <option value="off">Turn the heater off</option>
@@ -106,57 +68,50 @@
       </label>
       <label class="inline"><input type="checkbox" id="stopLog" checked> Stop logging when the steps end</label>
     </div>
-    <details style="margin-top:10px">
-      <summary style="cursor:pointer;font-size:14px">Generate steps</summary>
-      <div class="row" style="margin-top:8px">
+    <details id="gen" class="mt">
+      <summary>Generate steps</summary>
+      <div class="row mt">
         <label>From (&deg;C)<input id="gFrom" type="number" value="60" step="0.1"></label>
         <label>To (&deg;C)<input id="gTo" type="number" value="70" step="0.1"></label>
         <label>Step (&deg;C)<input id="gStep" type="number" value="0.5" step="0.1"></label>
         <label class="inline"><input type="checkbox" id="gBack"> and back down</label>
-        <button class="secondary" onclick="generate()">Append to the list</button>
-        <button class="secondary" onclick="clearList()">Clear the list</button>
+        <button class="sec" onclick="generate()">Append to the list</button>
+        <button class="sec" onclick="clearList()">Clear the list</button>
       </div>
       <p class="note">Adds the steps to the end of the list, each with the default hold, so you can build up any pattern
         (e.g. 60&rarr;70 in 0.5&nbsp;&deg;C, then 70&rarr;65, then 65&rarr;72). If the first new setpoint equals the last one
         in the list it is skipped, so the turn-around point isn't held twice.</p>
     </details>
-    <div class="row" style="margin-top:12px">
+    <div class="row mt">
       <button class="go" id="startBtn" onclick="startProgram()">Start program</button>
-      <button class="secondary" onclick="loadSaved()">Reload last program</button>
+      <button class="sec" onclick="loadSaved()">Reload last program</button>
     </div>
     <p class="note">Start turns on logging (to the current log file, with the main page's averaging setting) and the PID,
       then runs the steps on the board: the page can be closed. Logging, heater or PID changes on the main page stop the program.</p>
   </div>
 
   <div class="card">
-    <h2>Steps <span class="note" id="summary" style="font-weight:normal"></span></h2>
+    <h2>Steps <span class="note" id="summary"></span></h2>
     <div class="scroll"><table id="stepTable"></table></div>
   </div>
 </div>
 
 </main>
 <script>
+
 "use strict";
 var st = null;            // last /program/status
 var hist = [];            // [t_s, pid, aux, target, duty]
-var MAX_STEPS = 100;
+var lim = null;            // limits from the board (/program/status lim), the only copy
 var progSteps = [];       // step list of the current/last program (from /program/steps)
 var progListId = -1;
 var shownSteps = '';      // what the step table shows ('edit' or 'program')
 
-function $(id) { return document.getElementById(id); }
-function fmt(v, d) { return (v === null || v === undefined || isNaN(v)) ? '-' : Number(v).toFixed(d); }
 function hms(s) {
   if (s === null || s === undefined || isNaN(s)) return '-';
   s = Math.max(0, Math.round(s));
   var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
   return (h ? h + ':' + ('0' + m).slice(-2) : m) + ':' + ('0' + sec).slice(-2);
-}
-function setMessage(text, kind) { var m = $('message'); m.textContent = text; m.className = kind || ''; }
-function call(url) {
-  return fetch(url).then(function (r) {
-    return r.text().then(function (t) { if (!r.ok) throw new Error(t || ('HTTP ' + r.status)); return t; });
-  });
 }
 
 // ---------------------------------------------------------------- list editing
@@ -168,11 +123,13 @@ function parseSteps() {
     var parts = line.split(/[\s,:;]+/).filter(function (p) { return p; });
     var temp = parseFloat(parts[0]), hold = parts.length > 1 ? parseFloat(parts[1]) : def;
     if (isNaN(temp)) { errors.push('line ' + (i + 1) + ': not a number'); return; }
-    if (temp < 20 || temp > 120) errors.push('line ' + (i + 1) + ': setpoint must be 20-120 °C');
-    if (isNaN(hold) || hold < 0.5 || hold > 360) errors.push('line ' + (i + 1) + ': hold must be 0.5-360 min');
+    if (isNaN(hold)) errors.push('line ' + (i + 1) + ': hold is not a number');
+    // The board checks again when the program starts
+    if (lim && (temp < lim.minTemp || temp > lim.maxTemp)) errors.push('line ' + (i + 1) + ': setpoint must be ' + lim.minTemp + '-' + lim.maxTemp + ' °C');
+    if (lim && (hold < lim.minHold || hold > lim.maxHold)) errors.push('line ' + (i + 1) + ': hold must be ' + lim.minHold + '-' + lim.maxHold + ' min');
     out.push([temp, hold]);
   });
-  if (out.length > MAX_STEPS) errors.push(out.length + ' steps: at most ' + MAX_STEPS);
+  if (lim && out.length > lim.maxSteps) errors.push(out.length + ' steps: at most ' + lim.maxSteps);
   return { steps: out, errors: errors };
 }
 
@@ -194,9 +151,9 @@ function preview() {
   if (st && st.active) return;   // While a program runs the table shows the program
   var p = parseSteps(), tb = stepTable(p.steps, 0, false);
   $('stepTable').innerHTML = tb.html;
-  var limit = st ? st.maxHeaterMinutes : 360;
-  var text = p.steps.length + ' steps, ' + hms(tb.total * 60) + ' total (limit ' + limit + ' min of continuous heating)';
-  if (tb.total > limit) p.errors.push('total ' + fmt(tb.total, 1) + ' min is over the ' + limit + ' min heater limit');
+  var limit = st ? st.maxHeaterMinutes : null;   // from the board
+  var text = p.steps.length + ' steps, ' + hms(tb.total * 60) + ' total' + (limit ? ' (limit ' + limit + ' min of continuous heating)' : '');
+  if (limit && tb.total > limit) p.errors.push('total ' + fmt(tb.total, 1) + ' min is over the ' + limit + ' min heater limit');
   $('summary').innerHTML = p.errors.length ? '<span class="warn">' + p.errors.join('; ') + '</span>' : text;
   shownSteps = 'edit';
   return p.errors.length === 0 && p.steps.length > 0;
@@ -204,7 +161,7 @@ function preview() {
 
 function generate() {
   var a = parseFloat($('gFrom').value), b = parseFloat($('gTo').value), d = Math.abs(parseFloat($('gStep').value));
-  if (isNaN(a) || isNaN(b) || !d) { alert('Enter from, to and step'); return; }
+  if (isNaN(a) || isNaN(b) || !d) { toast('Enter from, to and step', true); return; }
   var list = [], dir = b >= a ? 1 : -1, n = Math.floor(Math.abs(b - a) / d + 1e-6);
   for (var i = 0; i <= n; i++) list.push(+(a + dir * i * d).toFixed(3));
   if (list[list.length - 1] !== b && Math.abs(list[list.length - 1] - b) > 1e-6) list.push(b);
@@ -212,8 +169,8 @@ function generate() {
   var existing = parseSteps().steps;
   var last = existing.length ? existing[existing.length - 1][0] : null;
   if (last !== null && Math.abs(list[0] - last) < 1e-6) list.shift();   // don't hold the turn-around twice
-  if (existing.length + list.length > MAX_STEPS) {
-    alert('That would make ' + (existing.length + list.length) + ' steps: at most ' + MAX_STEPS + '. Use a larger step or a shorter range.');
+  if (lim && existing.length + list.length > lim.maxSteps) {
+    toast('That would make ' + (existing.length + list.length) + ' steps: at most ' + lim.maxSteps + '. Use a larger step or a shorter range.', true);
     return;
   }
   var text = $('steps').value.replace(/\s+$/, '');
@@ -237,22 +194,22 @@ function fillFrom(saved) {
 }
 function loadSaved() {
   fetch('/program/saved').then(function (r) { return r.ok ? r.json() : null; }).then(function (s) {
-    if (s && s.steps) fillFrom(s); else alert('No saved program on the board yet');
-  }).catch(function () { alert('Could not load the saved program'); });
+    if (s && s.steps) fillFrom(s); else toast('No saved program on the board yet', true);
+  }).catch(function () { toast('Could not load the saved program', true); });
 }
 
 // ---------------------------------------------------------------- actions
 function startProgram() {
-  if (!preview()) { alert('Fix the list first: ' + $('summary').textContent); return; }
+  if (!preview()) { toast('Fix the list first: ' + $('summary').textContent, true); return; }
   var p = parseSteps();
   var list = p.steps.map(function (s) { return s[0] + ':' + s[1]; }).join(',');
-  var ctl = st && st.control === 'aux' ? 'AUX Temp Sensor (sample)' : 'PID Temp Sensor (sheet)';
-  if (!confirm('Start ' + p.steps.length + ' steps controlling on the ' + ctl + '? Logging and the PID will be turned on.')) return;
+  var ctl = sensorName(st && st.control);
+  if (!confirm('Start ' + p.steps.length + ' steps controlling on ' + ctl + '? Logging and the PID will be turned on.')) return;
   var q = '/program/start?steps=' + encodeURIComponent(list) + '&hold=' + $('hold').value + '&end=' + $('endAction').value + '&stoplog=' + ($('stopLog').checked ? 1 : 0);
-  call(q).then(function (t) { setMessage(t, 'good'); hist = []; }).catch(function (e) { alert(e.message); });
+  api(q).then(function (t) { setMessage(t, 'good'); hist = []; }).catch(function (e) { toast(e.message, true); });
 }
 function stopProgram() {
-  call('/program/stop').then(function (t) { setMessage(t, 'bad'); }).catch(function (e) { alert(e.message); });
+  api('/program/stop').then(function (t) { setMessage(t, 'bad'); }).catch(function (e) { toast(e.message, true); });
 }
 
 // ---------------------------------------------------------------- status polling
@@ -268,12 +225,20 @@ function show(s) {
   var names = { idle: 'Idle', running: 'Running', holding: 'Holding last', done: 'Done', stopped: 'Stopped' };
   $('sState').textContent = names[s.state] || s.state;
   $('sStep').textContent = s.count ? (s.step + ' / ' + s.count) : '-';
-  $('sCtlShort').textContent = s.control === 'aux' ? 'AUX' : 'PID sensor';
-  $('ctlName').textContent = s.control === 'aux' ? 'AUX Temp Sensor, sample' : 'PID Temp Sensor, sheet';
+  $('sCtlShort').textContent = sensorName(s.control);
+  $('ctlName').textContent = sensorName(s.control);
+  if (s.lim) {
+    var changed = !lim;
+    lim = s.lim;
+    setText('maxSteps', lim.maxSteps); setText('lMinTemp', lim.minTemp); setText('lMaxTemp', lim.maxTemp);
+    setText('lMinHold', lim.minHold); setText('lMaxHold', lim.maxHold);
+    setRange('hold', lim.minHold, lim.maxHold);
+    if (changed && shownSteps === 'edit') preview();
+  }
   $('sTarget').textContent = s.pidEnabled ? fmt(s.target, 2) + ' °C' : 'PID off';
   $('sPid').textContent = s.pidTemp !== undefined ? fmt(s.pidTemp, 2) + ' °C' : 'N/A';
   $('sAux').textContent = s.auxTemp !== undefined ? fmt(s.auxTemp, 2) + ' °C' : 'N/A';
-  $('sDuty').textContent = fmt(s.duty, 1) + ' %' + (s.sheetLimited ? ' (sheet limit)' : '');
+  $('sDuty').textContent = fmt(s.duty, 1) + ' %' + (s.sheetLimited ? ' (' + LABELS.pid.toLowerCase() + ' limit)' : '');
   $('sStepLeft').textContent = s.running ? hms(s.stepRemaining) : '-';
   $('sTotalLeft').textContent = s.running ? hms(s.totalRemaining) : '-';
   $('progressBar').style.width = s.count && s.totalTime ? (100 * (s.running ? 1 - s.totalRemaining / s.totalTime : (s.state === 'done' || s.state === 'holding' ? 1 : 0))) + '%' : '0';
@@ -281,8 +246,8 @@ function show(s) {
              s.state === 'stopped' || s.emergency ? 'bad' : (s.state === 'done' || s.state === 'holding' ? 'good' : ''));
   $('settingsLine').innerHTML = 'Logging: <b>' + (s.logging ? 'ON' : 'off') + '</b>' + (s.logFile ? ' to ' + s.logFile : ' (no log file: check the SD card)') +
     ', averaging ' + (s.averaging ? '<b>ON</b>, ' + s.averageSamples + ' cycles per row' : '<b>off</b> (raw rows)') +
-    ' &middot; Control: <b>' + (s.control === 'aux' ? 'AUX Temp Sensor' : 'PID Temp Sensor') + '</b>, Kp ' + fmt(s.kp, 3) + ' / Ki ' + fmt(s.ki, 4) + ' / Kd ' + fmt(s.kd, 3) +
-    (s.control === 'aux' ? ', sheet limit ' + fmt(s.sheetLimit, 0) + ' °C' : '') +
+    ' &middot; Control: <b>' + sensorName(s.control) + '</b>, Kp ' + fmt(s.kp, 3) + ' / Ki ' + fmt(s.ki, 4) + ' / Kd ' + fmt(s.kd, 3) +
+    (s.control === 'aux' ? ', ' + LABELS.pid.toLowerCase() + ' limit ' + fmt(s.sheetLimit, 0) + ' °C' : '') +
     ' &middot; Heater limit ' + s.maxHeaterMinutes + ' min' + (s.heaterRuntime ? ' (on for ' + hms(s.heaterRuntime) + ')' : '') +
     ' &middot; Change logging and control settings on the <a href="/">main page</a>.';
   $('stopBtn').disabled = !s.active;
@@ -318,31 +283,31 @@ function show(s) {
 }
 
 // ---------------------------------------------------------------- plot
-function niceStep(raw) { var p = Math.pow(10, Math.floor(Math.log10(Math.max(raw, 1e-9)))), m = raw / p; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p; }
 function redraw() {
   var c = $('plot'), dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
   c.width = w * dpr; c.height = h * dpr;
   var g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
-  g.font = '12px system-ui, sans-serif';
+  g.font = cssVar('--plot-font');
+  var col = cssVar;
   var L = 48, R = 44, T = 10, B = 28, pw = w - L - R, ph = h - T - B;
-  if (hist.length < 2) { g.fillStyle = '#888'; g.fillText('Collecting readings...', L + 10, T + 24); return; }
+  if (hist.length < 2) { g.fillStyle = col('--muted'); g.fillText('Collecting readings...', L + 10, T + 24); return; }
   var t0 = hist[0][0], tEnd = hist[hist.length - 1][0], span = Math.max(30, tEnd - t0);
   var lo = Infinity, hi = -Infinity, dMax = 10;
   hist.forEach(function (p) { [p[1], p[2], p[3]].forEach(function (v) { if (v !== null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }); dMax = Math.max(dMax, p[4] || 0); });
   if (hi - lo < 4) { var mid = (hi + lo) / 2; lo = mid - 2; hi = mid + 2; }
   var pad = (hi - lo) * 0.08; lo -= pad; hi += pad; dMax = Math.ceil(dMax / 10) * 10;
   var X = function (t) { return L + pw * (t - t0) / span; }, Y = function (v) { return T + ph * (1 - (v - lo) / (hi - lo)); }, YD = function (d) { return T + ph * (1 - d / dMax); };
-  g.strokeStyle = '#e3e6ea'; g.fillStyle = '#666'; g.lineWidth = 1;
+  g.strokeStyle = col('--line'); g.fillStyle = col('--muted'); g.lineWidth = 1;
   var step = niceStep((hi - lo) / 6);
   for (var v = Math.ceil(lo / step) * step; v <= hi; v += step) { g.beginPath(); g.moveTo(L, Y(v)); g.lineTo(L + pw, Y(v)); g.stroke(); g.fillText(v.toFixed(step < 1 ? 1 : 0), 4, Y(v) + 4); }
   var tStep = [10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200].find(function (s) { return s >= span / 7; }) || 7200;
   for (var t = 0; t <= span; t += tStep) { g.beginPath(); g.moveTo(X(t0 + t), T); g.lineTo(X(t0 + t), T + ph); g.stroke(); g.fillText(tStep >= 60 ? (t / 60) + ' min' : t + ' s', X(t0 + t) - 10, h - 10); }
   for (var d = 0; d <= dMax; d += dMax / 5) g.fillText(d.toFixed(0) + '%', L + pw + 6, YD(d) + 4);
   g.fillText('°C', L + 4, T + 12);
-  line(g, 4, X, YD, '#2471a3', [3, 3]);
-  line(g, 3, X, Y, '#1e8449', [6, 4]);
-  line(g, 2, X, Y, '#e67e22');
-  line(g, 1, X, Y, '#c0392b');
+  line(g, 4, X, YD, col('--duty'), [3, 3]);
+  line(g, 3, X, Y, col('--sp'), [6, 4]);
+  line(g, 2, X, Y, col('--aux'));
+  line(g, 1, X, Y, col('--pid'));
 }
 function line(g, i, X, Y, color, dash) {
   g.strokeStyle = color; g.lineWidth = 2; g.setLineDash(dash || []); g.beginPath(); var on = false;
@@ -351,9 +316,9 @@ function line(g, i, X, Y, color, dash) {
 }
 
 window.addEventListener('resize', redraw);
-$('maxSteps').textContent = MAX_STEPS;
 preview();
-poll();
+startShell(5000);
+if (!PREVIEW) poll();
 </script>
 </body>
 </html>

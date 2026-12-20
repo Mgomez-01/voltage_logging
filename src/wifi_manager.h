@@ -10,7 +10,7 @@ extern ESP8266WebServer server;
 extern WebSocketsServer webSocket;
 
 // WiFi configuration
-extern const char* ssid;
+extern char ssid[33];          // AP_SSID_PREFIX + last 4 hex of the MAC (device_config.h)
 extern const char* password;
 
 // Function declarations

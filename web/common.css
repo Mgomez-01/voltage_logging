@@ -1,0 +1,154 @@
+/* ===========================================================================
+   Shared by all pages. EDIT COLOURS, FONTS, SIZES AND SPACING HERE.
+   Every colour on the pages (the plot lines included) comes from these
+   variables; the page files and scripts contain none of their own.
+   Styles used by only one page are in that page's <style> block.
+   =========================================================================== */
+:root{
+ /* Page colours (light) */
+ --bg:#eef1f4;        /* page background, status tiles */
+ --card:#fff;         /* cards, inputs */
+ --ink:#1d2329;       /* text */
+ --muted:#5f6b76;     /* secondary text, labels, notes */
+ --line:#d8dee4;      /* borders, plot grid */
+ --soft:#f4f6f8;      /* bars, event list */
+ --accent:#2471a3;    /* buttons, links, selected items */
+ --neutral:#5f6b76;   /* grey buttons and the "Connecting" pill */
+ --on-color:#fff;     /* text on coloured buttons, header and banner */
+ --ok:#1e8449; --okbg:#e9f7ef;      /* good / running */
+ --bad:#c0392b; --badbg:#fdecea;    /* errors, stop buttons, emergency banner */
+ --infobg:#eef4fa;                  /* message boxes */
+ --link:#2471a3; --bad-ink:#c0392b; --ok-ink:#1e8449;   /* links, red and green text on cards */
+ /* Data series: plot lines, legends, swatches and table labels */
+ --pid:#d0392b;       /* Sheet sensor */
+ --aux:#e67e22;       /* Sample sensor */
+ --sp:#1e8449;        /* setpoint */
+ --duty:#2e86c1;      /* heater power */
+ --model:#1e8449;     /* fitted model (PID tuning page) */
+ /* Header bar */
+ --header-bg:#22313f; --header-ink:#cfe3f5; --header-sub:#a9bccd;
+ /* Heater indicator dot */
+ --heat:#ff4444; --idle:#9aa5af;
+ /* Step table rows (Setpoint program page) */
+ --cur:#fff6d6; --done:#eef7f0;
+ /* Fonts */
+ --font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+ --font-mono:12px/1.6 ui-monospace,Menlo,Consolas,monospace;
+ --plot-font:12px system-ui,sans-serif;   /* axis labels on the plots */
+ /* Sizes and spacing */
+ --radius:8px;        /* cards and banner */
+ --gap:16px;          /* between cards */
+ --space:10px;        /* between rows inside a card */
+ --page-max:1100px;   /* width of the tuning and program pages */
+ --wide-max:1680px;   /* width of the dashboard */
+ --text:var(--ink);
+}
+/* Dark theme: the header switch (or, before anyone picks, the device's own setting) sets
+   data-theme="dark" on the page; common.js keeps the choice for all pages */
+:root[data-theme=dark]{
+ --bg:#12181e;--card:#1b232b;--ink:#e6ebef;--muted:#97a4b0;--line:#2c3741;--soft:#222c35;
+ --okbg:#173a27;--badbg:#45201c;--infobg:#1d2c3a;--link:#539bf5;--bad-ink:#f47067;--ok-ink:#57c26a;--cur:#3d3612;--done:#1b2d22;color-scheme:dark}
+
+/* ---------------------------------------------------------------- base */
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:var(--font);overflow-x:hidden}
+a{color:var(--link)}
+code{font-size:13px}
+
+/* ---------------------------------------------------------------- header, banner, toast, footer */
+header{background:var(--header-bg);color:var(--on-color);padding:0 20px;display:flex;align-items:center;gap:8px 24px;flex-wrap:wrap;min-height:56px}
+header h1{font-size:19px;margin:0;font-weight:650}header h1 small{font-weight:400;color:var(--header-sub);font-size:14px;margin-left:8px}
+nav{display:flex;gap:4px;flex:1 0 auto;flex-wrap:nowrap}nav a{color:var(--header-ink);text-decoration:none;padding:17px 12px;border-bottom:3px solid transparent;white-space:nowrap}
+nav a.on{color:var(--on-color);border-bottom-color:var(--on-color);font-weight:600}nav a:hover{color:var(--on-color)}
+.hstat{display:flex;gap:18px;font-size:13px;color:var(--header-ink);flex-wrap:wrap;flex:none}
+.hstat b{color:var(--on-color);font-weight:600;font-variant-numeric:tabular-nums;display:inline-block}
+#hUptime{min-width:11ch}#hViewers{min-width:2ch}
+.pill{font-size:12px;padding:4px 10px;border-radius:20px;background:var(--neutral);color:var(--on-color);font-weight:600;white-space:nowrap;
+ display:inline-block;width:20ch;text-align:center;overflow:hidden;text-overflow:ellipsis;flex:none}
+.pill.ok{background:var(--ok)}.pill.bad{background:var(--bad)}
+/* On/off switches: <button class="switch" role="switch" aria-checked="true|false"><i></i><span>Label</span></button>
+   (the light/dark switch in the header, Statistics on the dashboard) */
+.switch{display:inline-flex;align-items:center;gap:6px;flex:none;min-height:0;padding:4px 8px;background:none;
+ border:1px solid var(--line);border-radius:20px;color:var(--ink);font-size:12px;font-weight:600}
+.switch:hover{border-color:var(--accent)}
+.switch i{position:relative;display:inline-block;width:26px;height:14px;border-radius:7px;background:var(--neutral)}
+.switch i::after{content:"";position:absolute;top:2px;left:2px;width:10px;height:10px;border-radius:50%;background:var(--on-color);transition:left .15s}
+.switch[aria-checked=true] i{background:var(--accent)}.switch[aria-checked=true] i::after{left:14px}
+header .switch{border-color:var(--header-sub);color:var(--header-ink)}
+header .switch:hover{color:var(--on-color);border-color:var(--on-color)}
+.bannerwrap{max-width:var(--wide-max);margin:0 auto;padding:0 20px}
+.banner{display:none;background:var(--bad);color:var(--on-color);border-radius:var(--radius);padding:12px 16px;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.banner.show{display:flex;margin-top:var(--gap)}.banner button{background:var(--on-color);color:var(--bad);font-weight:700}
+.toast{position:fixed;bottom:18px;right:20px;left:auto;max-width:min(520px,calc(100% - 40px));background:var(--header-bg);color:var(--on-color);padding:10px 16px;border-radius:6px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:9}
+.toast.show{opacity:1}.toast.bad{background:var(--bad)}
+footer{text-align:center;font-size:12px;color:var(--muted);padding:4px 16px 24px}
+
+/* ---------------------------------------------------------------- page layout */
+/* Tuning and program pages: <main class="page">. The dashboard has its own grid. */
+main.page{max-width:var(--page-max);margin:0 auto;padding:var(--gap) 20px}
+main.page>.card{margin-bottom:14px}
+main.page canvas{width:100%;height:340px;display:block}
+main.page th,main.page td{text-align:left}
+.page-title{font-size:20px;margin:4px 0 14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px}
+.card h2{font-size:15px;margin:0 0 12px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-weight:650}
+.card h2 .sub,.sub{font-size:13px;font-weight:400;color:var(--muted)}
+.card h2 .note{font-weight:400}
+.h2-side{font-size:13px;font-weight:500}   /* small status text at the right of a card title */
+.row{display:flex;flex-wrap:wrap;gap:var(--space) 12px;align-items:flex-end}
+.row.tight{gap:8px}.row.center{align-items:center}
+.mt{margin-top:var(--space)}
+.scroll{overflow-x:auto}
+
+/* ---------------------------------------------------------------- forms and buttons */
+label{font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:3px}
+label.inline{flex-direction:row;align-items:center;gap:6px;color:var(--ink);font-size:14px}
+.txt{font-size:14px}
+input,select{font:inherit;font-size:15px;padding:6px 8px;border:1px solid var(--line);border-radius:5px;background:var(--card);color:var(--ink)}
+input[type=number]{width:92px;font-variant-numeric:tabular-nums}
+input[type=checkbox],input[type=radio]{width:auto}
+button{font:inherit;font-size:14px;padding:8px 14px;border:0;border-radius:5px;background:var(--accent);color:var(--on-color);cursor:pointer;min-height:38px}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button.go{background:var(--ok)}button.stop{background:var(--bad)}button.sec{background:var(--neutral)}
+button.ghost{background:none;color:var(--link);border:1px solid var(--line)}
+button:disabled{opacity:.45;cursor:not-allowed}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;flex-wrap:wrap}
+.seg button{border-radius:0;background:var(--card);color:var(--ink);min-height:36px}.seg button.on{background:var(--accent);color:var(--on-color)}
+details>summary{cursor:pointer;font-size:15px;font-weight:650}
+details[open]>summary{margin-bottom:12px}
+
+/* ---------------------------------------------------------------- text, tables, messages */
+.note{font-size:12.5px;color:var(--muted);margin:8px 0 0;line-height:1.45}
+.note.flat{margin:0}
+.flag{color:var(--bad-ink);font-weight:600;font-size:13px;margin-top:8px}
+.warn{color:var(--bad-ink)}
+.tag{font-size:11px;background:var(--okbg);color:var(--ok-ink);padding:2px 6px;border-radius:4px;margin-left:6px}
+.kv{display:grid;grid-template-columns:max-content 1fr;gap:5px 16px;font-size:13px}.kv b{font-weight:500;color:var(--muted)}
+table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:6px 8px;border-bottom:1px solid var(--line)}th:first-child,td:first-child{text-align:left}
+th{color:var(--muted);font-size:12px;font-weight:600}
+td button{font-size:12.5px;padding:4px 9px;min-height:0}
+#message{margin-top:var(--space);padding:8px 10px;border-radius:6px;background:var(--infobg);font-size:14px}
+#message.bad{background:var(--badbg)}#message.good{background:var(--okbg)}
+/* Status tiles (tuning and program pages) */
+.status{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px}
+.stat{background:var(--bg);border-radius:6px;padding:8px 10px}
+.stat .k{font-size:12px;color:var(--muted)}
+.stat .v{font-size:18px;font-weight:600}
+
+/* ---------------------------------------------------------------- data series colours */
+/* class="c-pid" etc. colours text; legends and swatches use the text colour */
+.c-pid{color:var(--pid)}.c-aux{color:var(--aux)}.c-sp{color:var(--sp)}.c-duty{color:var(--duty)}.c-model{color:var(--model)}
+td.c-pid,td.c-aux{font-weight:600}
+.legend{font-size:13px;color:var(--muted);display:flex;gap:16px;flex-wrap:wrap;margin-top:8px}
+.legend span::before{content:"";display:inline-block;width:16px;height:3px;margin-right:6px;vertical-align:middle;background:currentColor}
+
+/* ---------------------------------------------------------------- phones */
+@media(max-width:800px){
+ .hstat{display:none}header{padding:10px 12px 0;gap:4px 12px}header h1{flex:1 1 0;font-size:17px}
+ .pill{width:21ch;font-size:11px;padding:4px 6px}
+ header h1 small{display:block;margin-left:0}header .switch{padding:4px}header .switch span{display:none}
+ nav{order:3;flex:1 1 100%;flex-wrap:nowrap;overflow-x:auto}nav a{padding:10px 8px;white-space:nowrap}
+ .bannerwrap{padding:0 12px}}
+@media(max-width:600px){main.page canvas{height:260px}main.page input[type=number]{width:86px}}
+@media(prefers-reduced-motion:reduce){.toast,.switch i::after{transition:none}}

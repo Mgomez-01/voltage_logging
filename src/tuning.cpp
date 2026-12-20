@@ -14,9 +14,18 @@ const uint16_t TUNE_MAX_SAMPLES = 600;            // 600 x 8 bytes = 4.8 KB of R
 const float TUNE_MAX_TEMP = 120.0;                // Stop if the sheet (PID Temp Sensor) exceeds this
                                                   // (MAX_SAFE_TEMPERATURE 130 is the emergency limit)
 const unsigned long TUNE_MAX_TOTAL_MS = 55UL * 60UL * 1000UL;  // 55 min per test (the heater limit is 6 h)
-const uint8_t TUNE_MAX_SETPOINTS = 4;
+// Setpoints per test. Costs 8 bytes of RAM each; the real limit is time:
+// setpoints x hold must fit TUNE_MAX_SETPOINT_TOTAL_MIN (more are refused, never dropped)
+const uint8_t TUNE_MAX_SETPOINTS = 10;
 static const float TUNE_MAX_POWER = 80.0;         // Highest heater power a step test may use (%)
 static const unsigned long MIN_PHASE_MS = 120000; // Hold each step test phase at least 2 min
+static const float MIN_PHASE_LIMIT_MIN = 3;       // "Max minutes per phase" allowed range
+static const float MAX_PHASE_LIMIT_MIN = 20;
+static const float TUNE_MIN_STEP_POWER = 2;       // The two step powers must differ by at least this (%)
+static const float TUNE_MIN_SETPOINT = 20;        // Setpoint test range: TUNE_MIN_SETPOINT to TUNE_MAX_TEMP - 5
+static const float TUNE_MIN_HOLD_MIN = 1;         // Setpoint test hold per setpoint (min)
+static const float TUNE_MAX_HOLD_MIN = 15;
+static const float TUNE_MAX_SETPOINT_TOTAL_MIN = 54;  // Setpoints x hold must fit in the 55 min test limit
 static const unsigned long SETTLE_WINDOW_DS = 600;  // Settling judged over the last 60 s (0.1 s units)
 static const float SETTLE_SLOPE_C_PER_MIN = 0.15; // Settled when the trend is flatter than this
 static const uint16_t BASE_INTERVAL_DS = 10;      // Record every 1.0 s (doubles if the buffer fills)
@@ -45,10 +54,10 @@ static int32_t stepAtDs = -1;           // Time of the power step (0.1 s), -1 = 
 static bool settled1 = false, settled2 = false;
 
 // Setpoint test
-static float spList[4];
+static float spList[TUNE_MAX_SETPOINTS];
 static uint8_t spCount = 0, spIndex = 0;
 static unsigned long holdMs = 0;
-static int32_t spStartDs[4];
+static int32_t spStartDs[TUNE_MAX_SETPOINTS];
 
 static const int16_t FAULT = -32768;
 
@@ -294,10 +303,7 @@ static void handlePidSave() {
 // HTTP handlers
 // ---------------------------------------------------------------------------
 static void handleTunePage() {
-  File f = LittleFS.open("/tune.html", "r");
-  if (!f) { sendText(500, F("tune.html not found: upload the filesystem image (make filesystem / pio run -t uploadfs)")); return; }
-  server.streamFile(f, "text/html");
-  f.close();
+  servePageFile("/tune.html");
 }
 
 static bool refuseStart() {
@@ -313,11 +319,14 @@ static void handleTuneStep() {
   if (!server.hasArg("p1") || !server.hasArg("p2")) { sendText(400, F("Missing p1 or p2")); return; }
   float p1 = server.arg("p1").toFloat(), p2 = server.arg("p2").toFloat();
   float maxMin = server.hasArg("max") ? server.arg("max").toFloat() : 8;
-  if (p1 < 0 || p2 < 0 || p1 > TUNE_MAX_POWER || p2 > TUNE_MAX_POWER || fabsf(p2 - p1) < 2) {
-    sendText(400, String(F("Powers must be 0-")) + String((int)TUNE_MAX_POWER) + " % and differ by at least 2 %");
+  if (p1 < 0 || p2 < 0 || p1 > TUNE_MAX_POWER || p2 > TUNE_MAX_POWER || fabsf(p2 - p1) < TUNE_MIN_STEP_POWER) {
+    sendText(400, String(F("Powers must be 0-")) + String((int)TUNE_MAX_POWER) + " % and differ by at least " + String((int)TUNE_MIN_STEP_POWER) + " %");
     return;
   }
-  if (maxMin < 3 || maxMin > 20) { sendText(400, F("max must be 3-20 minutes")); return; }
+  if (maxMin < MIN_PHASE_LIMIT_MIN || maxMin > MAX_PHASE_LIMIT_MIN) {
+    sendText(400, String(F("Max minutes per phase must be ")) + String((int)MIN_PHASE_LIMIT_MIN) + "-" + String((int)MAX_PHASE_LIMIT_MIN));
+    return;
+  }
 
   stepPower1 = p1; stepPower2 = p2;
   maxPhaseMs = (unsigned long)(maxMin * 60000UL);
@@ -340,14 +349,19 @@ static void handleTuneSetpoint() {
   String list = server.arg("sp");
   uint8_t n = 0;
   int start = 0;
-  while (start <= (int)list.length() && n < TUNE_MAX_SETPOINTS) {
+  while (start <= (int)list.length()) {
     int comma = list.indexOf(',', start);
     String item = list.substring(start, comma < 0 ? list.length() : comma);
     item.trim();
     if (item.length() > 0) {
+      // Refuse the whole test (it used to run the first 4 and drop the rest without a word)
+      if (n >= TUNE_MAX_SETPOINTS) {
+        sendText(400, String(F("At most ")) + String(TUNE_MAX_SETPOINTS) + F(" setpoints per test"));
+        return;
+      }
       float v = item.toFloat();
-      if (v < 20 || v > TUNE_MAX_TEMP - 5) {
-        sendText(400, String(F("Setpoints must be 20-")) + String((int)(TUNE_MAX_TEMP - 5)) + " C");
+      if (v < TUNE_MIN_SETPOINT || v > TUNE_MAX_TEMP - 5) {
+        sendText(400, String(F("Setpoints must be ")) + String((int)TUNE_MIN_SETPOINT) + "-" + String((int)(TUNE_MAX_TEMP - 5)) + " C");
         return;
       }
       spList[n++] = v;
@@ -357,8 +371,9 @@ static void handleTuneSetpoint() {
   }
   if (n == 0) { sendText(400, F("No setpoints given")); return; }
   float holdMin = server.hasArg("hold") ? server.arg("hold").toFloat() : 5;
-  if (holdMin < 1 || holdMin > 15 || holdMin * n > 54) {
-    sendText(400, F("hold must be 1-15 min, and setpoints x hold at most 54 min"));
+  if (holdMin < TUNE_MIN_HOLD_MIN || holdMin > TUNE_MAX_HOLD_MIN || holdMin * n > TUNE_MAX_SETPOINT_TOTAL_MIN) {
+    sendText(400, String(F("Hold must be ")) + String((int)TUNE_MIN_HOLD_MIN) + "-" + String((int)TUNE_MAX_HOLD_MIN) +
+                  " min, and setpoints x hold at most " + String((int)TUNE_MAX_SETPOINT_TOTAL_MIN) + " min");
     return;
   }
   float kp = server.hasArg("kp") ? server.arg("kp").toFloat() : pidKp;
@@ -370,7 +385,7 @@ static void handleTuneSetpoint() {
   rememberActiveGains();   // These become the gains of the selected control sensor
   spCount = n; spIndex = 0;
   holdMs = (unsigned long)(holdMin * 60000UL);
-  for (uint8_t i = 0; i < 4; i++) spStartDs[i] = -1;
+  for (uint8_t i = 0; i < TUNE_MAX_SETPOINTS; i++) spStartDs[i] = -1;
   tuneTest = TEST_SETPOINT;
   startRecording();
   spStartDs[0] = 0;
@@ -426,6 +441,18 @@ static void handleTuneStatus() {
   doc["sheetLimit"] = sheetLimit;
   doc["sheetLimited"] = sheetLimited;
   doc["maxTemp"] = TUNE_MAX_TEMP;
+  // Limits the page shows and checks against (the firmware is the only copy)
+  JsonObject lim = doc["lim"].to<JsonObject>();
+  lim["maxPower"] = TUNE_MAX_POWER;
+  lim["minStep"] = TUNE_MIN_STEP_POWER;
+  lim["minPhase"] = MIN_PHASE_MS / 60000.0;
+  lim["settleSlope"] = SETTLE_SLOPE_C_PER_MIN;
+  lim["phaseMin"] = MIN_PHASE_LIMIT_MIN; lim["phaseMax"] = MAX_PHASE_LIMIT_MIN;
+  lim["testMax"] = TUNE_MAX_TOTAL_MS / 60000UL;
+  lim["spMin"] = TUNE_MIN_SETPOINT; lim["spMax"] = TUNE_MAX_TEMP - 5;
+  lim["spCount"] = TUNE_MAX_SETPOINTS;
+  lim["holdMin"] = TUNE_MIN_HOLD_MIN; lim["holdMax"] = TUNE_MAX_HOLD_MIN;
+  lim["holdTotal"] = TUNE_MAX_SETPOINT_TOTAL_MIN;
   doc["emergency"] = (bool)emergencyShutdown;
   if (tuneTest == TEST_STEP) {
     JsonObject st = doc["step"].to<JsonObject>();
